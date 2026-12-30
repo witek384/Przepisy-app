@@ -18,6 +18,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 
 import androidx.core.content.FileProvider;
 import androidx.exifinterface.media.ExifInterface;
@@ -96,15 +97,18 @@ public class MainActivity extends Activity {
             }
         });
         // od Androida 15 treść wchodzi pod paski systemowe
-        web.setOnApplyWindowInsetsListener((v, insets) -> {
+        // (sam WebView ignoruje padding, dlatego jest w ramce)
+        FrameLayout ramka = new FrameLayout(this);
+        ramka.addView(web);
+        ramka.setOnApplyWindowInsetsListener((v, insets) -> {
             v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
                     insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets;
         });
-        setContentView(web);
+        setContentView(ramka);
         web.loadUrl(ADRES + "index.html");
         if (stan != null) zdjecie = stan.getString("zdjecie");
-        else odbierz(getIntent());
+        else if ((getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) odbierz(getIntent());
     }
 
     @Override
@@ -188,7 +192,10 @@ public class MainActivity extends Activity {
         if (!Intent.ACTION_SEND.equals(akcja) && !Intent.ACTION_SEND_MULTIPLE.equals(akcja)) return;
         List<Uri> adresy = new ArrayList<>();
         ClipData c = intent.getClipData();
-        if (c != null) {
+        boolean samTekst = "text/plain".equals(intent.getType())
+                && intent.getCharSequenceExtra(Intent.EXTRA_TEXT) != null
+                && intent.getParcelableExtra(Intent.EXTRA_STREAM) == null;
+        if (c != null && !samTekst) {
             for (int i = 0; i < c.getItemCount(); i++) {
                 Uri u = c.getItemAt(i).getUri();
                 if (u != null) adresy.add(u);
@@ -351,12 +358,13 @@ public class MainActivity extends Activity {
     private void eksportuj(Uri cel) {
         zdarzenie("czekaj", "tekst", "Zapisuję kopię…");
         wTle("Nie udało się zapisać kopii", () -> {
-            try (ZipOutputStream zip = new ZipOutputStream(getContentResolver().openOutputStream(cel))) {
+            try (ZipOutputStream zip = new ZipOutputStream(getContentResolver().openOutputStream(cel, "wt"))) {
                 zip.putNextEntry(new ZipEntry("przepisy.json"));
                 Files.copy(baza().toPath(), zip);
                 File[] pliki = katalog().listFiles();
                 if (pliki != null) {
                     for (File f : pliki) {
+                        if (f.getName().endsWith(".tmp")) continue;
                         zip.putNextEntry(new ZipEntry("pliki/" + f.getName()));
                         Files.copy(f.toPath(), zip);
                     }
@@ -510,6 +518,7 @@ public class MainActivity extends Activity {
             if (adresy.isEmpty()) {
                 i.setType("text/plain").putExtra(Intent.EXTRA_TEXT, tekst);
             } else {
+                i.putExtra(Intent.EXTRA_TEXT, tekst);
                 i.setType("image/jpeg").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 ClipData c = ClipData.newRawUri("", adresy.get(0));
                 for (int k = 1; k < adresy.size(); k++) c.addItem(new ClipData.Item(adresy.get(k)));
