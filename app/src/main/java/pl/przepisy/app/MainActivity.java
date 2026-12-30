@@ -1,0 +1,536 @@
+package pl.przepisy.app;
+
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.Matrix;
+import android.graphics.pdf.PdfRenderer;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
+import android.provider.MediaStore;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import androidx.core.content.FileProvider;
+import androidx.exifinterface.media.ExifInterface;
+
+import com.google.android.gms.tasks.Tasks;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.TextRecognizer;
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
+
+/** Cienka warstwa natywna: pliki, aparat, OCR, pobieranie stron, udostępnianie i kopia zapasowa. */
+public class MainActivity extends Activity {
+    private static final String ADRES = "https://appassets.local/";
+    private static final int APARAT = 1, PLIKI = 2, EKSPORT = 3, IMPORT = 4;
+    private static final Pattern NAZWA = Pattern.compile("[A-Za-z0-9_-]+\\.[a-z0-9]{1,5}");
+
+    private final ExecutorService praca = Executors.newSingleThreadExecutor();
+    private final List<JSONObject> kolejka = new ArrayList<>();
+    private WebView web;
+    private boolean gotowe;
+    private String zdjecie;
+
+    @Override
+    protected void onCreate(Bundle stan) {
+        super.onCreate(stan);
+        katalog().mkdirs();
+        web = new WebView(this);
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setAllowFileAccess(false);
+        web.getSettings().setAllowContentAccess(false);
+        web.addJavascriptInterface(new Most(), "Android");
+        web.setWebChromeClient(new WebChromeClient()); // bez tego nie działają alert i confirm
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                return zasob(r.getUrl());
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                // w aplikacji zostaje tylko własna strona, reszta idzie do przeglądarki
+                if (r.getUrl().toString().startsWith(ADRES)) return false;
+                String s = r.getUrl().getScheme();
+                if ("https".equals(s) || "http".equals(s)) {
+                    startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl()));
+                }
+                return true;
+            }
+        });
+        // od Androida 15 treść wchodzi pod paski systemowe
+        web.setOnApplyWindowInsetsListener((v, insets) -> {
+            v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        setContentView(web);
+        web.loadUrl(ADRES + "index.html");
+        if (stan != null) zdjecie = stan.getString("zdjecie");
+        else odbierz(getIntent());
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle stan) {
+        super.onSaveInstanceState(stan);
+        stan.putString("zdjecie", zdjecie);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        odbierz(intent);
+    }
+
+    @Override
+    public void onBackPressed() {
+        web.evaluateJavascript("App.wstecz()", wynik -> {
+            if (!"true".equals(wynik)) finish();
+        });
+    }
+
+    private File katalog() {
+        return new File(getFilesDir(), "pliki");
+    }
+
+    private File plik(String nazwa) {
+        if (nazwa == null || !NAZWA.matcher(nazwa).matches()) throw new IllegalArgumentException("Zła nazwa");
+        return new File(katalog(), nazwa);
+    }
+
+    private WebResourceResponse zasob(Uri u) {
+        try {
+            if (!"appassets.local".equals(u.getHost())) return null;
+            String sciezka = u.getPath().substring(1);
+            InputStream dane = sciezka.startsWith("pliki/")
+                    ? new FileInputStream(plik(sciezka.substring(6)))
+                    : getAssets().open(sciezka);
+            String typ = sciezka.endsWith(".html") ? "text/html" : sciezka.endsWith(".js") ? "text/javascript"
+                    : sciezka.endsWith(".css") ? "text/css" : sciezka.endsWith(".png") ? "image/png" : "image/jpeg";
+            return new WebResourceResponse(typ, "UTF-8", dane);
+        } catch (IOException | IllegalArgumentException e) {
+            return new WebResourceResponse("text/plain", "UTF-8", 404, "Brak", null, null);
+        }
+    }
+
+    // ---- zdarzenia do strony ----
+
+    private void zdarzenie(String typ, Object... pary) {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("typ", typ);
+            for (int i = 0; i < pary.length; i += 2) o.put((String) pary[i], pary[i + 1]);
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        }
+        runOnUiThread(() -> {
+            if (gotowe) web.evaluateJavascript("App.zdarzenie(" + o + ")", null);
+            else kolejka.add(o);
+        });
+    }
+
+    private interface Zadanie {
+        void wykonaj() throws Exception;
+    }
+
+    private void wTle(String opis, Zadanie z) {
+        praca.execute(() -> {
+            try {
+                z.wykonaj();
+            } catch (Exception | OutOfMemoryError e) {
+                zdarzenie("blad", "tekst", opis + ": " + e.getMessage());
+            }
+        });
+    }
+
+    // ---- import zdjęć i PDF ----
+
+    private void odbierz(Intent intent) {
+        if (intent == null) return;
+        String akcja = intent.getAction();
+        if (!Intent.ACTION_SEND.equals(akcja) && !Intent.ACTION_SEND_MULTIPLE.equals(akcja)) return;
+        List<Uri> adresy = new ArrayList<>();
+        ClipData c = intent.getClipData();
+        if (c != null) {
+            for (int i = 0; i < c.getItemCount(); i++) {
+                Uri u = c.getItemAt(i).getUri();
+                if (u != null) adresy.add(u);
+            }
+        }
+        if (adresy.isEmpty()) {
+            Uri u = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (u != null) adresy.add(u);
+        }
+        if (!adresy.isEmpty()) {
+            importuj(adresy);
+        } else {
+            CharSequence t = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            if (t != null) zdarzenie("udostepnionyTekst", "tekst", t.toString());
+        }
+        intent.setAction(Intent.ACTION_MAIN);
+    }
+
+    private void importuj(List<Uri> adresy) {
+        zdarzenie("czekaj", "tekst", "Odczytuję tekst…");
+        wTle("Nie udało się dodać pliku", () -> {
+            // przyjmujemy tylko content://, żeby inna aplikacja nie wskazała naszych prywatnych plików
+            for (Uri u : adresy) {
+                if (!"content".equals(u.getScheme())) throw new IOException("nieobsługiwany adres");
+            }
+            JSONArray pliki = new JSONArray();
+            StringBuilder tekst = new StringBuilder();
+            TextRecognizer ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+            try {
+                for (Uri u : adresy) {
+                    String typ = getContentResolver().getType(u);
+                    if ("application/pdf".equals(typ)) {
+                        zPdf(u, ocr, pliki, tekst);
+                    } else if (typ != null && typ.startsWith("text/")) {
+                        try (InputStream we = getContentResolver().openInputStream(u)) {
+                            tekst.append(dekoduj(czytaj(we), null)).append('\n');
+                        }
+                    } else {
+                        String nazwa = UUID.randomUUID() + ".jpg";
+                        Bitmap b = obraz(u);
+                        zapiszJpg(b, plik(nazwa));
+                        tekst.append(odczytaj(ocr, b)).append('\n');
+                        b.recycle();
+                        pliki.put(nazwa);
+                    }
+                }
+            } finally {
+                ocr.close();
+            }
+            zdarzenie("dodano", "pliki", pliki, "tekst", tekst.toString().trim());
+        });
+    }
+
+    private Bitmap obraz(Uri u) throws IOException {
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        try (InputStream we = getContentResolver().openInputStream(u)) {
+            BitmapFactory.decodeStream(we, null, o);
+        }
+        if (o.outWidth <= 0) throw new IOException("to nie jest obraz");
+        // zmniejszamy według krótszego boku, żeby długie zrzuty zostały czytelne
+        o.inSampleSize = 1;
+        while (Math.min(o.outWidth, o.outHeight) / o.inSampleSize > 2400
+                || (long) o.outWidth * o.outHeight / ((long) o.inSampleSize * o.inSampleSize) > 24_000_000L) {
+            o.inSampleSize *= 2;
+        }
+        o.inJustDecodeBounds = false;
+        Bitmap b;
+        try (InputStream we = getContentResolver().openInputStream(u)) {
+            b = BitmapFactory.decodeStream(we, null, o);
+        }
+        if (b == null) throw new IOException("nie da się otworzyć obrazu");
+        int obrot = 0;
+        try (InputStream we = getContentResolver().openInputStream(u)) {
+            obrot = new ExifInterface(we).getRotationDegrees();
+        }
+        if (obrot == 0) return b;
+        Matrix m = new Matrix();
+        m.postRotate(obrot);
+        return Bitmap.createBitmap(b, 0, 0, b.getWidth(), b.getHeight(), m, true);
+    }
+
+    private void zapiszJpg(Bitmap b, File cel) throws IOException {
+        try (OutputStream wy = new FileOutputStream(cel)) {
+            b.compress(Bitmap.CompressFormat.JPEG, 90, wy);
+        }
+    }
+
+    private String odczytaj(TextRecognizer ocr, Bitmap b) throws Exception {
+        StringBuilder s = new StringBuilder();
+        for (int y = 0; y < b.getHeight(); y += 2500) {
+            Bitmap kawalek = Bitmap.createBitmap(b, 0, y, b.getWidth(), Math.min(2500, b.getHeight() - y));
+            if (kawalek.getHeight() >= 32 && kawalek.getWidth() >= 32) {
+                s.append(Tasks.await(ocr.process(InputImage.fromBitmap(kawalek, 0))).getText()).append('\n');
+            }
+        }
+        return s.toString().trim();
+    }
+
+    private void zPdf(Uri u, TextRecognizer ocr, JSONArray pliki, StringBuilder tekst) throws Exception {
+        try (ParcelFileDescriptor f = getContentResolver().openFileDescriptor(u, "r");
+             PdfRenderer pdf = new PdfRenderer(f)) {
+            if (pdf.getPageCount() > 20) throw new IOException("PDF ma więcej niż 20 stron");
+            for (int i = 0; i < pdf.getPageCount(); i++) {
+                try (PdfRenderer.Page s = pdf.openPage(i)) {
+                    int szer = 1600;
+                    int wys = Math.max(1, Math.min(8000, szer * s.getHeight() / s.getWidth()));
+                    Bitmap b = Bitmap.createBitmap(szer, wys, Bitmap.Config.ARGB_8888);
+                    b.eraseColor(Color.WHITE);
+                    s.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                    String nazwa = UUID.randomUUID() + ".jpg";
+                    zapiszJpg(b, plik(nazwa));
+                    pliki.put(nazwa);
+                    tekst.append(odczytaj(ocr, b)).append('\n');
+                    b.recycle();
+                }
+            }
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int kod, int wynik, Intent dane) {
+        super.onActivityResult(kod, wynik, dane);
+        if (wynik != RESULT_OK) {
+            if (kod == APARAT && zdjecie != null) plik(zdjecie).delete();
+            return;
+        }
+        if (kod == APARAT && zdjecie != null) {
+            Uri u = udostepnialny(zdjecie);
+            String surowe = zdjecie;
+            importuj(java.util.Collections.singletonList(u));
+            praca.execute(() -> plik(surowe).delete());
+        } else if (kod == PLIKI && dane != null) {
+            List<Uri> adresy = new ArrayList<>();
+            if (dane.getClipData() != null) {
+                for (int i = 0; i < dane.getClipData().getItemCount(); i++) {
+                    adresy.add(dane.getClipData().getItemAt(i).getUri());
+                }
+            } else if (dane.getData() != null) {
+                adresy.add(dane.getData());
+            }
+            if (!adresy.isEmpty()) importuj(adresy);
+        } else if (kod == EKSPORT && dane != null) {
+            eksportuj(dane.getData());
+        } else if (kod == IMPORT && dane != null) {
+            wczytajKopie(dane.getData());
+        }
+    }
+
+    private Uri udostepnialny(String nazwa) {
+        return FileProvider.getUriForFile(this, "pl.przepisy.app.pliki", plik(nazwa));
+    }
+
+    // ---- kopia zapasowa ----
+
+    private File baza() {
+        return new File(getFilesDir(), "przepisy.json");
+    }
+
+    private void eksportuj(Uri cel) {
+        zdarzenie("czekaj", "tekst", "Zapisuję kopię…");
+        wTle("Nie udało się zapisać kopii", () -> {
+            try (ZipOutputStream zip = new ZipOutputStream(getContentResolver().openOutputStream(cel))) {
+                zip.putNextEntry(new ZipEntry("przepisy.json"));
+                Files.copy(baza().toPath(), zip);
+                File[] pliki = katalog().listFiles();
+                if (pliki != null) {
+                    for (File f : pliki) {
+                        zip.putNextEntry(new ZipEntry("pliki/" + f.getName()));
+                        Files.copy(f.toPath(), zip);
+                    }
+                }
+            }
+            zdarzenie("info", "tekst", "Kopia zapisana.");
+        });
+    }
+
+    private void wczytajKopie(Uri zrodlo) {
+        zdarzenie("czekaj", "tekst", "Wczytuję kopię…");
+        wTle("Nie udało się wczytać kopii", () -> {
+            String json = null;
+            try (ZipInputStream zip = new ZipInputStream(getContentResolver().openInputStream(zrodlo))) {
+                for (ZipEntry e; (e = zip.getNextEntry()) != null; ) {
+                    String n = e.getName();
+                    if (n.equals("przepisy.json")) {
+                        json = new String(czytajBezLimitu(zip), StandardCharsets.UTF_8);
+                    } else if (n.startsWith("pliki/") && NAZWA.matcher(n.substring(6)).matches()) {
+                        File cel = plik(n.substring(6));
+                        if (!cel.exists()) Files.copy(zip, cel.toPath());
+                    }
+                }
+            }
+            if (json == null) throw new IOException("to nie jest kopia przepisów");
+            zdarzenie("kopia", "tekst", json);
+        });
+    }
+
+    // ---- pomocnicze ----
+
+    private static byte[] czytajBezLimitu(InputStream we) throws IOException {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        byte[] bufor = new byte[65536];
+        for (int n; (n = we.read(bufor)) > 0; ) b.write(bufor, 0, n);
+        return b.toByteArray();
+    }
+
+    private static byte[] czytaj(InputStream we) throws IOException {
+        ByteArrayOutputStream b = new ByteArrayOutputStream();
+        byte[] bufor = new byte[65536];
+        for (int n; (n = we.read(bufor)) > 0; ) {
+            b.write(bufor, 0, n);
+            if (b.size() > 5 * 1024 * 1024) throw new IOException("za duży plik lub strona");
+        }
+        return b.toByteArray();
+    }
+
+    private static String dekoduj(byte[] dane, String naglowek) {
+        Pattern p = Pattern.compile("charset=[\"']?([A-Za-z0-9_-]+)");
+        Matcher m = p.matcher(naglowek == null ? "" : naglowek);
+        if (!m.find()) {
+            m = p.matcher(new String(dane, 0, Math.min(dane.length, 5000), StandardCharsets.ISO_8859_1));
+            if (!m.find()) return new String(dane, StandardCharsets.UTF_8);
+        }
+        try {
+            return new String(dane, Charset.forName(m.group(1)));
+        } catch (IllegalArgumentException e) {
+            return new String(dane, StandardCharsets.UTF_8);
+        }
+    }
+
+    /** Funkcje widoczne dla strony jako window.Android. */
+    private class Most {
+        @JavascriptInterface
+        public void gotowe() {
+            runOnUiThread(() -> {
+                gotowe = true;
+                for (JSONObject o : kolejka) web.evaluateJavascript("App.zdarzenie(" + o + ")", null);
+                kolejka.clear();
+            });
+        }
+
+        @JavascriptInterface
+        public String wczytaj() throws IOException {
+            File f = baza();
+            return f.exists() ? new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8) : "";
+        }
+
+        @JavascriptInterface
+        public boolean zapisz(String json) {
+            File tymczasowy = new File(getFilesDir(), "przepisy.json.tmp");
+            try {
+                try (FileOutputStream wy = new FileOutputStream(tymczasowy)) {
+                    wy.write(json.getBytes(StandardCharsets.UTF_8));
+                    wy.getFD().sync();
+                }
+                Files.move(tymczasowy.toPath(), baza().toPath(), StandardCopyOption.ATOMIC_MOVE);
+                return true;
+            } catch (IOException e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void aparat() {
+            runOnUiThread(() -> {
+                zdjecie = UUID.randomUUID() + ".tmp";
+                Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                Uri u = udostepnialny(zdjecie);
+                i.putExtra(MediaStore.EXTRA_OUTPUT, u);
+                i.setClipData(ClipData.newRawUri("", u));
+                i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                try {
+                    startActivityForResult(i, APARAT);
+                } catch (android.content.ActivityNotFoundException e) {
+                    zdarzenie("blad", "tekst", "Brak aplikacji aparatu");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void wybierzPliki() {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "application/pdf", "text/plain"});
+            i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            runOnUiThread(() -> startActivityForResult(i, PLIKI));
+        }
+
+        @JavascriptInterface
+        public void pobierz(String adres) {
+            wTle("Nie udało się pobrać strony", () -> {
+                URL url = new URL(adres);
+                if (!url.getProtocol().equals("https")) url = new URL("https", url.getHost(), url.getFile());
+                HttpURLConnection c = (HttpURLConnection) url.openConnection();
+                c.setConnectTimeout(20000);
+                c.setReadTimeout(20000);
+                c.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Przepisy");
+                c.setRequestProperty("Accept-Language", "pl");
+                try (InputStream we = c.getInputStream()) {
+                    zdarzenie("strona", "adres", adres, "html", dekoduj(czytaj(we), c.getContentType()));
+                } finally {
+                    c.disconnect();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void usunPliki(String json) throws JSONException {
+            JSONArray a = new JSONArray(json);
+            for (int i = 0; i < a.length(); i++) plik(a.getString(i)).delete();
+        }
+
+        @JavascriptInterface
+        public void udostepnij(String tytul, String tekst, String jsonPlikow) throws JSONException {
+            JSONArray a = new JSONArray(jsonPlikow);
+            ArrayList<Uri> adresy = new ArrayList<>();
+            for (int i = 0; i < a.length(); i++) adresy.add(udostepnialny(a.getString(i)));
+            Intent i = new Intent(adresy.size() > 1 ? Intent.ACTION_SEND_MULTIPLE : Intent.ACTION_SEND);
+            i.putExtra(Intent.EXTRA_SUBJECT, tytul);
+            if (adresy.isEmpty()) {
+                i.setType("text/plain").putExtra(Intent.EXTRA_TEXT, tekst);
+            } else {
+                i.setType("image/jpeg").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                ClipData c = ClipData.newRawUri("", adresy.get(0));
+                for (int k = 1; k < adresy.size(); k++) c.addItem(new ClipData.Item(adresy.get(k)));
+                i.setClipData(c);
+                if (adresy.size() > 1) i.putParcelableArrayListExtra(Intent.EXTRA_STREAM, adresy);
+                else i.putExtra(Intent.EXTRA_STREAM, adresy.get(0));
+            }
+            runOnUiThread(() -> startActivity(Intent.createChooser(i, "Wyślij przepis")));
+        }
+
+        @JavascriptInterface
+        public void eksport() {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/zip").putExtra(Intent.EXTRA_TITLE, "przepisy-kopia.zip");
+            runOnUiThread(() -> startActivityForResult(i, EKSPORT));
+        }
+
+        @JavascriptInterface
+        public void importKopii() {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            runOnUiThread(() -> startActivityForResult(i, IMPORT));
+        }
+    }
+}

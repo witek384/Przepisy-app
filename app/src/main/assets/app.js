@@ -1,0 +1,207 @@
+'use strict';
+const App = (() => {
+  const $ = s => document.querySelector(s);
+  const ekran = $('#ekran');
+  const DNI_W_KOSZU = 30;
+  let przepisy = [], widok = { typ: 'lista' }, fraza = '', filtr = null;
+
+  const h = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const PLIK = /^[A-Za-z0-9_-]+\.[a-z0-9]{1,5}$/;
+
+  function popraw(p) {   // dane z kopii mogą być niepełne
+    return {
+      id: String(p.id), nazwa: String(p.nazwa || 'Przepis'), kategoria: String(p.kategoria || ''),
+      tekst: String(p.tekst || ''), opis: String(p.opis || ''), hasla: String(p.hasla || ''),
+      pliki: (p.pliki || []).filter(n => PLIK.test(n)), dodano: Number(p.dodano) || Date.now(), usunieto: Number(p.usunieto) || 0
+    };
+  }
+
+  function zapisz() {
+    if (!Android.zapisz(JSON.stringify({ wersja: 1, przepisy }))) alert('Nie udało się zapisać. Sprawdź wolne miejsce w telefonie.');
+  }
+
+  function start() {
+    const json = Android.wczytaj();
+    // uszkodzonej bazy nie nadpisujemy pustą
+    if (json) przepisy = JSON.parse(json).przepisy.map(popraw);
+    const granica = Date.now() - DNI_W_KOSZU * 864e5;
+    const stare = przepisy.filter(p => p.usunieto && p.usunieto < granica);
+    if (stare.length) {
+      przepisy = przepisy.filter(p => !stare.includes(p));
+      zapisz();
+      Android.usunPliki(JSON.stringify(stare.flatMap(p => p.pliki)));
+    }
+    rysuj();
+    Android.gotowe();
+  }
+
+  const aktywne = () => przepisy.filter(p => !p.usunieto);
+  const znajdz = id => przepisy.find(p => p.id === id);
+  const ikona = k => (Logika.KATEGORIE[k] || ['📄'])[0];
+  const czekaj = t => { $('#czekaj b').textContent = t || ''; $('#czekaj').hidden = !t; };
+
+  function idz(typ, id) { widok = { typ, id }; rysuj(); window.scrollTo(0, 0); }
+
+  function nowy(dane) {
+    const nazwa = (dane.nazwa || (dane.tekst || '').split('\n').find(l => l.trim()) || 'Nowy przepis').trim().slice(0, 80);
+    const p = popraw({ ...dane, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), nazwa, dodano: Date.now() });
+    p.kategoria = Logika.kategoria(p.nazwa, p.tekst);
+    przepisy.push(p);
+    zapisz();
+    idz('edycja', p.id);
+  }
+
+  // ---- ekrany ----
+  function wyniki() {
+    let lista = Logika.szukaj(aktywne(), fraza);
+    if (filtr !== null) lista = lista.filter(p => p.kategoria === filtr);
+    const ile = `Wszystkich przepisów: <b>${aktywne().length}</b>` + (fraza || filtr !== null ? ` · pokazanych: <b>${lista.length}</b>` : '');
+    $('#wyniki').innerHTML = `<p class="maly">${ile}</p>` + (lista.map(p => `
+      <div class="karta" data-a="pokaz" data-id="${h(p.id)}">
+        <h2>${h(p.nazwa)}</h2><span class="p">${ikona(p.kategoria)} ${h(p.kategoria || 'Bez kategorii')}</span>
+        <p class="skrot">${h((p.opis || p.tekst).slice(0, 200))}</p>
+      </div>`).join('') || '<div class="karta">Nic tu jeszcze nie ma.</div>');
+  }
+
+  function chipy() {
+    const c = (nazwa, wartosc) => `<button data-a="filtr" data-v="${h(JSON.stringify(wartosc))}" class="${filtr === wartosc ? 'w' : ''}">${nazwa}</button>`;
+    $('.k').innerHTML = c('Wszystkie', null) + Object.entries(Logika.KATEGORIE).map(([k, v]) => c(v[0] + ' ' + h(k), k)).join('') + c('Bez kategorii', '');
+  }
+
+  const EKRANY = {
+    lista() {
+      ekran.innerHTML = `<h1>🍳 Przepisy</h1>
+        <input type="search" id="q" placeholder="Szukaj, np. sernik rodzynki" value="${h(fraza)}">
+        <details><summary>➕ Dodaj nowy przepis</summary>
+          <div class="rzad"><button class="g" data-a="aparat">📷 Aparat</button><button class="g" data-a="pliki">🖼️ Zdjęcia / PDF</button></div>
+          <p class="maly">Kilka stron jednego przepisu wybierz naraz w „Zdjęcia / PDF”.</p>
+          <input id="link" type="url" placeholder="Link do przepisu"><button data-a="link">🔗 Pobierz ze strony</button>
+          <textarea id="wklej" rows="4" placeholder="Albo wklej tekst przepisu"></textarea><button data-a="wklej">📝 Zapisz tekst</button>
+        </details>
+        <div class="k"></div><div id="wyniki"></div>
+        <details><summary>💾 Kopia zapasowa i kosz</summary>
+          <p class="maly">Przepisy są tylko w tym telefonie. Rób kopię i trzymaj ją w innym miejscu.</p>
+          <div class="rzad"><button data-a="eksport">Zapisz kopię</button><button data-a="import">Wczytaj kopię</button><button data-a="kosz">Kosz</button></div>
+        </details>`;
+      chipy();
+      wyniki();
+      $('#q').oninput = e => { fraza = e.target.value; wyniki(); };
+    },
+    pokaz(p) {
+      ekran.innerHTML = `<button data-a="lista">‹ Lista</button><h1>${h(p.nazwa)}</h1><span class="p">${ikona(p.kategoria)} ${h(p.kategoria || 'Bez kategorii')}</span>
+        <div class="rzad"><button class="g" data-a="wyslij">Wyślij</button><button data-a="edycja">Edytuj</button><button class="u" data-a="usun">Usuń</button></div>
+        ${p.pliki.map(n => `<img src="pliki/${h(n)}" alt="Oryginał">`).join('')}
+        ${p.opis ? `<h2>Opis wykonania</h2><div class="karta tresc">${h(p.opis)}</div>` : ''}
+        ${p.tekst ? (p.pliki.length ? `<details><summary>Odczytany tekst (może mieć błędy)</summary><div class="tresc">${h(p.tekst)}</div></details>` : `<div class="karta tresc">${h(p.tekst)}</div>`) : ''}`;
+    },
+    edycja(p) {
+      const opcje = [''].concat(Object.keys(Logika.KATEGORIE)).map(k => `<option value="${h(k)}"${k === p.kategoria ? ' selected' : ''}>${h(k || 'Bez kategorii')}</option>`).join('');
+      const strony = p.pliki.map((n, i) => i + 1).join(' ');
+      ekran.innerHTML = `<button data-a="pokaz">‹ Wróć bez zapisu</button><h1>Edytuj przepis</h1>
+        <label>Nazwa<input id="e-nazwa" value="${h(p.nazwa)}"></label>
+        <label>Kategoria<select id="e-kategoria">${opcje}</select></label>
+        ${p.pliki.length > 1 ? `<label>Kolejność stron<input id="e-strony" value="${strony}"></label>` : ''}
+        <label>Opis wykonania<textarea id="e-opis" rows="8">\n${h(p.opis)}</textarea></label>
+        <label>Treść przepisu${p.pliki.length ? ' (odczyt ze zdjęcia)' : ''}<textarea id="e-tekst" rows="14">\n${h(p.tekst)}</textarea></label>
+        <label>Hasła do wyszukiwania<input id="e-hasla" value="${h(p.hasla)}"></label>
+        <div class="rzad"><button class="g" data-a="zapisz">Zapisz</button></div>`;
+    },
+    kosz() {
+      const lista = przepisy.filter(p => p.usunieto);
+      ekran.innerHTML = `<button data-a="lista">‹ Lista</button><h1>Kosz</h1><p class="maly">Usuwane na stałe po ${DNI_W_KOSZU} dniach.</p>` +
+        (lista.map(p => `<div class="karta"><h2>${h(p.nazwa)}</h2><button data-a="przywroc" data-id="${h(p.id)}">Przywróć</button></div>`).join('') || '<p>Kosz jest pusty.</p>');
+    }
+  };
+
+  function rysuj() {
+    const p = widok.id && znajdz(widok.id);
+    if ((widok.typ === 'pokaz' || widok.typ === 'edycja') && !p) widok = { typ: 'lista' };
+    EKRANY[widok.typ](p);
+  }
+
+  const AKCJE = {
+    lista: () => idz('lista'), kosz: () => idz('kosz'),
+    pokaz: el => idz('pokaz', el.dataset.id || widok.id),
+    edycja: () => idz('edycja', widok.id),
+    filtr: el => { filtr = JSON.parse(el.dataset.v); chipy(); wyniki(); },
+    aparat: () => Android.aparat(), pliki: () => Android.wybierzPliki(),
+    eksport: () => { zapisz(); Android.eksport(); }, import: () => Android.importKopii(),
+    link() { pobierz($('#link').value); },
+    wklej() { const t = $('#wklej').value.trim(); if (t) nowy({ tekst: t }); },
+    zapisz() {
+      const p = znajdz(widok.id);
+      const s = $('#e-strony');
+      if (s) {
+        const n = (s.value.match(/\d+/g) || []).map(Number);
+        if (n.length !== p.pliki.length || new Set(n).size !== n.length || n.some(x => x < 1 || x > n.length)) {
+          return alert('Podaj każdy numer strony dokładnie raz.');
+        }
+        p.pliki = n.map(x => p.pliki[x - 1]);
+      }
+      p.nazwa = $('#e-nazwa').value.trim() || p.nazwa;
+      p.kategoria = $('#e-kategoria').value;
+      p.opis = $('#e-opis').value.trim();
+      p.tekst = $('#e-tekst').value.trim();
+      p.hasla = $('#e-hasla').value.trim();
+      zapisz();
+      idz('pokaz', p.id);
+    },
+    usun() {
+      if (!confirm('Przenieść przepis do kosza?')) return;
+      znajdz(widok.id).usunieto = Date.now();
+      zapisz();
+      idz('lista');
+    },
+    przywroc(el) { znajdz(el.dataset.id).usunieto = 0; zapisz(); rysuj(); },
+    wyslij() {
+      const p = znajdz(widok.id);
+      const tresc = p.pliki.length ? '' : p.tekst;
+      const tekst = [tresc.startsWith(p.nazwa) ? '' : p.nazwa, tresc, p.opis].filter(Boolean).join('\n\n');
+      Android.udostepnij(p.nazwa, tekst, JSON.stringify(p.pliki));
+    }
+  };
+
+  function pobierz(adres) {
+    const a = (String(adres).match(/https?:\/\/\S+/) || [])[0];
+    if (!a) return alert('Wklej adres strony zaczynający się od https://');
+    czekaj('Pobieram przepis…');
+    Android.pobierz(a);
+  }
+
+  document.addEventListener('click', e => {
+    const el = e.target.closest('[data-a]');
+    if (el) AKCJE[el.dataset.a](el);
+  });
+
+  function zdarzenie(z) {
+    if (z.typ === 'czekaj') return czekaj(z.tekst);
+    czekaj('');
+    if (z.typ === 'blad' || z.typ === 'info') alert(z.tekst);
+    else if (z.typ === 'dodano') nowy({ pliki: z.pliki, tekst: z.tekst });
+    else if (z.typ === 'udostepnionyTekst') {
+      if (/https?:\/\/\S+/.test(z.tekst) && z.tekst.length < 600) pobierz(z.tekst); else nowy({ tekst: z.tekst });
+    } else if (z.typ === 'strona') {
+      try {
+        nowy(Logika.zeStrony(new DOMParser().parseFromString(z.html, 'text/html'), z.adres));
+      } catch (err) { alert(err.message); }
+    } else if (z.typ === 'kopia') {
+      try {
+        const mam = new Set(przepisy.map(p => p.id));
+        const nowe = JSON.parse(z.tekst).przepisy.map(popraw).filter(p => !mam.has(p.id));
+        przepisy.push(...nowe);
+        zapisz();
+        idz('lista');
+        alert('Wczytano przepisów: ' + nowe.length);
+      } catch (err) { alert('Ta kopia jest uszkodzona.'); }
+    }
+  }
+
+  function wstecz() {
+    if (widok.typ === 'lista') return false;
+    idz(widok.typ === 'edycja' ? 'pokaz' : 'lista', widok.id);
+    return true;
+  }
+
+  try { start(); } catch (e) { ekran.textContent = 'Nie udało się wczytać bazy przepisów: ' + e.message; }
+  return { zdarzenie, wstecz };
+})();
