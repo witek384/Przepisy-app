@@ -687,6 +687,27 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void zglosBlad() {
+            String wersja = "?";
+            try {
+                wersja = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
+            }
+            String tresc = "Co się stało?\n\n\nCo robiłeś(-aś) przed błędem?\n\n\n---\nAplikacja: " + wersja
+                    + "\nTelefon: " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL
+                    + "\nAndroid: " + android.os.Build.VERSION.RELEASE;
+            Intent i = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:witek384@gmail.com?subject="
+                    + Uri.encode("Moje przepisy – zgłoszenie błędu") + "&body=" + Uri.encode(tresc)));
+            runOnUiThread(() -> {
+                try {
+                    startActivity(i);
+                } catch (android.content.ActivityNotFoundException e) {
+                    zdarzenie("info", "tekst", "Brak aplikacji pocztowej. Napisz na witek384@gmail.com");
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void eksport() {
             Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("application/zip").putExtra(Intent.EXTRA_TITLE, "przepisy-kopia.zip");

@@ -145,7 +145,8 @@ const App = (() => {
         <details><summary>💾 Kopia zapasowa i kosz</summary>
           <p class="maly">Przepisy są tylko w tym telefonie. Rób kopię i trzymaj ją w innym miejscu.</p>
           <div class="rzad"><button data-a="eksport">Zapisz kopię</button><button data-a="import">Wczytaj kopię</button><button data-a="kosz">Kosz</button></div>
-        </details>`;
+        </details>
+        <div class="rzad"><button data-a="zglos">✉️ Zgłoś błąd</button></div>`;
       chipy();
       wyniki();
       $('#q').oninput = e => { fraza = e.target.value; wyniki(); };
@@ -189,6 +190,7 @@ const App = (() => {
     filtr: el => { filtr = JSON.parse(el.dataset.v); chipy(); wyniki(); },
     aparat: () => Android.aparat(), pliki: () => Android.wybierzPliki(),
     eksport: () => { zapisz(); Android.eksport(); }, import: () => Android.importKopii(),
+    zglos: () => Android.zglosBlad(),
     link() { pobierz($('#link').value); },
     wklej() { const t = $('#wklej').value.trim(); if (t) nowy({ tekst: t }); },
     zapisz() {

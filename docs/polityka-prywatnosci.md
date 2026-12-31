@@ -1,6 +1,6 @@
 # Polityka prywatności aplikacji „Moje przepisy”
 
-Ostatnia zmiana: 31 grudnia 2026 r. Kontakt: **UZUPEŁNIJ: adres e-mail**
+Ostatnia zmiana: 31 grudnia 2026 r. Kontakt: witek384@gmail.com
 
 - Autor aplikacji nie ma serwera i **nie otrzymuje** Twoich przepisów, zdjęć ani danych o Tobie.
 - Przepisy i zdjęcia są przechowywane w telefonie. Tekst ze zdjęć jest odczytywany w telefonie.
