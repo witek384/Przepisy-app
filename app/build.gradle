@@ -6,7 +6,7 @@ android {
     namespace "pl.przepisy.app"
     compileSdk 36
     defaultConfig {
-        applicationId "pl.witek384.mojeprzepisy"
+        applicationId "pl.witek.mojeprzepisy"
         minSdk 26
         targetSdk 36
         versionCode Integer.parseInt(System.getenv("GITHUB_RUN_NUMBER") ?: "1")
