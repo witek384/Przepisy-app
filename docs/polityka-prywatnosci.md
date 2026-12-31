@@ -3,6 +3,7 @@
 Ostatnia zmiana: 31 grudnia 2026 r. Kontakt: witek384@gmail.com
 
 - Autor aplikacji nie ma serwera i **nie otrzymuje** Twoich przepisów, zdjęć ani danych o Tobie.
+- Jeśli sam wyślesz zgłoszenie błędu e-mailem, autor otrzyma Twój adres, treść wiadomości (w tym wersję aplikacji, model telefonu i wersję Androida) i to, co dołączysz. Posłużą tylko do obsługi zgłoszenia.
 - Przepisy i zdjęcia są przechowywane w telefonie. Tekst ze zdjęć jest odczytywany w telefonie.
 - **Aparat i pliki:** aplikacja otrzymuje tylko zdjęcia i pliki, które sam zrobisz, wybierzesz lub udostępnisz.
 - **Przepis z linku:** telefon łączy się bezpośrednio ze wskazaną stroną, która widzi to jak zwykłe odwiedziny.
