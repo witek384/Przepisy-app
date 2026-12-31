@@ -128,7 +128,7 @@ const App = (() => {
 
   const EKRANY = {
     lista() {
-      ekran.innerHTML = `<h1>🍳 Przepisy</h1>
+      ekran.innerHTML = `<h1>Moje przepisy</h1>
         <input type="search" id="q" placeholder="Szukaj, np. sernik rodzynki" value="${h(fraza)}">
         <details><summary>➕ Dodaj nowy przepis</summary>
           <div class="rzad"><button class="g" data-a="aparat">📷 Aparat</button><button class="g" data-a="pliki">🖼️ Zdjęcia / PDF</button></div>

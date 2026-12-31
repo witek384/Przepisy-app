@@ -1,4 +1,4 @@
-# Polityka prywatności aplikacji „Przepisy”
+# Polityka prywatności aplikacji „Moje przepisy”
 
 Ostatnia zmiana: 31 grudnia 2026 r. Kontakt: **UZUPEŁNIJ: adres e-mail**
 

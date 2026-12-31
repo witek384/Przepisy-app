@@ -470,7 +470,7 @@ public class MainActivity extends Activity {
     }
 
     private Uri udostepnialny(String nazwa) {
-        return FileProvider.getUriForFile(this, "pl.przepisy.app.pliki", plik(nazwa));
+        return FileProvider.getUriForFile(this, getPackageName() + ".pliki", plik(nazwa));
     }
 
     // ---- kopia zapasowa ----
