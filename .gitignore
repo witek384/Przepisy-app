@@ -1,3 +1,4 @@
 .gradle/
 build/
 *.jks
+app/src/main/assets/tessdata/

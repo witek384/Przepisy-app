@@ -23,11 +23,7 @@ import android.widget.FrameLayout;
 import androidx.core.content.FileProvider;
 import androidx.exifinterface.media.ExifInterface;
 
-import com.google.android.gms.tasks.Tasks;
-import com.google.mlkit.vision.common.InputImage;
-import com.google.mlkit.vision.text.TextRecognition;
-import com.google.mlkit.vision.text.TextRecognizer;
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+import com.googlecode.tesseract.android.TessBaseAPI;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -215,7 +211,7 @@ public class MainActivity extends Activity {
     }
 
     private void importuj(List<Uri> adresy) {
-        zdarzenie("czekaj", "tekst", "Odczytuję tekst…");
+        zdarzenie("czekaj", "tekst", "Odczytuję tekst… to może chwilę potrwać");
         wTle("Nie udało się dodać pliku", () -> {
             // przyjmujemy tylko content://, żeby inna aplikacja nie wskazała naszych prywatnych plików
             for (Uri u : adresy) {
@@ -223,7 +219,7 @@ public class MainActivity extends Activity {
             }
             JSONArray pliki = new JSONArray();
             StringBuilder tekst = new StringBuilder();
-            TextRecognizer ocr = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+            TessBaseAPI ocr = silnik();
             try {
                 for (Uri u : adresy) {
                     String typ = getContentResolver().getType(u);
@@ -243,7 +239,7 @@ public class MainActivity extends Activity {
                     }
                 }
             } finally {
-                ocr.close();
+                ocr.recycle();
             }
             zdarzenie("dodano", "pliki", pliki, "tekst", tekst.toString().trim());
         });
@@ -284,18 +280,75 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String odczytaj(TextRecognizer ocr, Bitmap b) throws Exception {
-        StringBuilder s = new StringBuilder();
-        for (int y = 0; y < b.getHeight(); y += 2500) {
-            Bitmap kawalek = Bitmap.createBitmap(b, 0, y, b.getWidth(), Math.min(2500, b.getHeight() - y));
-            if (kawalek.getHeight() >= 32 && kawalek.getWidth() >= 32) {
-                s.append(Tasks.await(ocr.process(InputImage.fromBitmap(kawalek, 0))).getText()).append('\n');
+    private TessBaseAPI silnik() throws IOException {
+        // Tesseract czyta model z pliku, więc przy pierwszym użyciu kopiujemy go z aplikacji
+        File dane = new File(getNoBackupFilesDir(), "tessdata");
+        File model = new File(dane, "pol.traineddata");
+        if (!model.exists()) {
+            dane.mkdirs();
+            File tymczasowy = new File(dane, "pol.tmp");
+            try (InputStream we = getAssets().open("tessdata/pol.traineddata")) {
+                Files.copy(we, tymczasowy.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
+            Files.move(tymczasowy.toPath(), model.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        }
+        TessBaseAPI ocr = new TessBaseAPI();
+        if (!ocr.init(getNoBackupFilesDir().getAbsolutePath(), "pol")) throw new IOException("nie działa OCR");
+        ocr.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO);   // domyślnie zakłada jeden blok tekstu
+        return ocr;
+    }
+
+    private String odczytaj(TessBaseAPI ocr, Bitmap b) {
+        // Tesseract najlepiej radzi sobie przy szerokości ok. 2000-2400 punktów
+        float skala = b.getWidth() < 2000 ? Math.min(2f, 2000f / b.getWidth()) : Math.min(1f, 2400f / b.getWidth());
+        int krok = (int) (3000 / skala);
+        StringBuilder s = new StringBuilder();
+        for (int y = 0; y < b.getHeight(); ) {
+            int wys = Math.min(krok, b.getHeight() - y);
+            if (y + wys < b.getHeight()) wys = miejsceCiecia(b, y + wys) - y;
+            Bitmap kawalek = Bitmap.createBitmap(b, 0, y, b.getWidth(), wys);
+            y += wys;
+            int w = Math.round(kawalek.getWidth() * skala), h = Math.round(wys * skala);
+            if (w < 32 || h < 32) continue;
+            Bitmap duzy = Bitmap.createScaledBitmap(kawalek, w, h, true);
+            int[] punkty = new int[w * h];
+            duzy.getPixels(punkty, 0, w, 0, 0, w, h);
+            byte[] szary = new byte[w * h];
+            for (int i = 0; i < punkty.length; i++) {
+                int c = punkty[i];
+                szary[i] = (byte) ((Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114) / 1000);
+            }
+            Tlo.wyrownaj(szary, w, h);
+            for (int i = 0; i < punkty.length; i++) punkty[i] = 0xFF000000 | (szary[i] & 255) * 0x010101;
+            Bitmap gotowy = Bitmap.createBitmap(punkty, w, h, Bitmap.Config.ARGB_8888);
+            ocr.setImage(gotowy);
+            s.append(ocr.getUTF8Text()).append('\n');
+            ocr.clear();
+            gotowy.recycle();
         }
         return s.toString().trim();
     }
 
-    private void zPdf(Uri u, TextRecognizer ocr, JSONArray pliki, StringBuilder tekst) throws Exception {
+    /** Najbardziej jednolity wiersz tuż nad granicą kawałka, żeby nie przeciąć linii tekstu. */
+    private int miejsceCiecia(Bitmap b, int granica) {
+        int[] wiersz = new int[b.getWidth()];
+        int najlepszy = granica, najmniej = Integer.MAX_VALUE;
+        for (int y = granica; y > Math.max(1, granica - 300); y--) {
+            b.getPixels(wiersz, 0, wiersz.length, 0, y - 1, wiersz.length, 1);
+            int min = 255, max = 0;
+            for (int c : wiersz) {
+                min = Math.min(min, Color.green(c));
+                max = Math.max(max, Color.green(c));
+            }
+            if (max - min < najmniej) {
+                najmniej = max - min;
+                najlepszy = y;
+            }
+        }
+        return najlepszy;
+    }
+
+    private void zPdf(Uri u, TessBaseAPI ocr, JSONArray pliki, StringBuilder tekst) throws Exception {
         try (ParcelFileDescriptor f = getContentResolver().openFileDescriptor(u, "r");
              PdfRenderer pdf = new PdfRenderer(f)) {
             if (pdf.getPageCount() > 20) throw new IOException("PDF ma więcej niż 20 stron");

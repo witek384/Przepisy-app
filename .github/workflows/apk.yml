@@ -13,6 +13,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: node --test test/*.test.js
+      - name: Polski model OCR (Tesseract)
+        run: |
+          mkdir -p app/src/main/assets/tessdata
+          curl -sSfL --retry 3 -o app/src/main/assets/tessdata/pol.traineddata https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/pol.traineddata
+          echo "c4476cdbc0e33d898d32345122b7be1cbf85ace15f920f06c7714756e1ef79b2  app/src/main/assets/tessdata/pol.traineddata" | sha256sum -c
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
       - uses: gradle/actions/setup-gradle@v4
