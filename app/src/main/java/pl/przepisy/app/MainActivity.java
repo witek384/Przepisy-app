@@ -1,8 +1,12 @@
 package pl.przepisy.app;
 
+import android.accounts.Account;
+import android.accounts.AccountManager;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.Intent;
+import android.content.IntentSender;
+import android.util.Base64;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -23,6 +27,11 @@ import android.widget.FrameLayout;
 import androidx.core.content.FileProvider;
 import androidx.exifinterface.media.ExifInterface;
 
+import com.google.android.gms.auth.api.identity.AuthorizationRequest;
+import com.google.android.gms.auth.api.identity.AuthorizationResult;
+import com.google.android.gms.auth.api.identity.Identity;
+import com.google.android.gms.common.api.ApiException;
+import com.google.android.gms.common.api.Scope;
 import com.googlecode.tesseract.android.TessBaseAPI;
 
 import org.json.JSONArray;
@@ -56,7 +65,7 @@ import java.util.zip.ZipOutputStream;
 /** Cienka warstwa natywna: pliki, aparat, OCR, pobieranie stron, udostępnianie i kopia zapasowa. */
 public class MainActivity extends Activity {
     private static final String ADRES = "https://appassets.local/";
-    private static final int APARAT = 1, PLIKI = 2, EKSPORT = 3, IMPORT = 4;
+    private static final int APARAT = 1, PLIKI = 2, EKSPORT = 3, IMPORT = 4, KONTO = 5, ZGODA = 6;
     private static final Pattern NAZWA = Pattern.compile("[A-Za-z0-9_-]+\\.[a-z0-9]{1,5}");
 
     private final ExecutorService praca = Executors.newSingleThreadExecutor();
@@ -111,6 +120,52 @@ public class MainActivity extends Activity {
     protected void onSaveInstanceState(Bundle stan) {
         super.onSaveInstanceState(stan);
         stan.putString("zdjecie", zdjecie);
+    }
+
+    @Override
+    protected void onRestart() {
+        super.onRestart();
+        zdarzenie("wznowiono");
+    }
+
+    // ---- konto Google (tylko dostęp do plików utworzonych przez tę aplikację) ----
+
+    private String konto() {
+        return getSharedPreferences("sync", MODE_PRIVATE).getString("konto", "");
+    }
+
+    private void popros(boolean interaktywnie) {
+        AuthorizationRequest zadanie = AuthorizationRequest.builder()
+                .setRequestedScopes(java.util.Collections.singletonList(new Scope("https://www.googleapis.com/auth/drive.file")))
+                .setAccount(new Account(konto(), "com.google"))
+                .build();
+        Identity.getAuthorizationClient(this).authorize(zadanie)
+                .addOnSuccessListener(w -> {
+                    if (!w.hasResolution()) {
+                        oddajToken(w);
+                    } else if (interaktywnie) {
+                        try {
+                            startIntentSenderForResult(w.getPendingIntent().getIntentSender(), ZGODA, null, 0, 0, 0);
+                        } catch (IntentSender.SendIntentException e) {
+                            zdarzenie("bezTokenu", "tekst", "Nie można otworzyć logowania");
+                        }
+                    } else {
+                        zdarzenie("bezTokenu", "tekst", "Dotknij „Synchronizuj”, żeby się zalogować");
+                    }
+                })
+                .addOnFailureListener(e -> zdarzenie("bezTokenu", "tekst", opisBledu(e)));
+    }
+
+    private void oddajToken(AuthorizationResult w) {
+        if (w.getAccessToken() != null) zdarzenie("token", "token", w.getAccessToken());
+        else zdarzenie("bezTokenu", "tekst", "Google nie przyznał dostępu");
+    }
+
+    private String opisBledu(Exception e) {
+        if (e instanceof ApiException && ((ApiException) e).getStatusCode() == 10) {
+            return "Konfiguracja w Google Cloud nie jest jeszcze gotowa (błąd 10)";
+        }
+        return "Błąd logowania: " + e.getMessage();
     }
 
     @Override
@@ -372,6 +427,22 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int kod, int wynik, Intent dane) {
         super.onActivityResult(kod, wynik, dane);
+        if (kod == ZGODA) {
+            try {
+                oddajToken(Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(dane));
+            } catch (ApiException e) {
+                zdarzenie("bezTokenu", "tekst", wynik == RESULT_OK ? opisBledu(e) : "Logowanie przerwane");
+            }
+            return;
+        }
+        if (kod == KONTO) {
+            String nazwa = wynik == RESULT_OK && dane != null ? dane.getStringExtra(AccountManager.KEY_ACCOUNT_NAME) : null;
+            if (nazwa != null) {
+                getSharedPreferences("sync", MODE_PRIVATE).edit().putString("konto", nazwa).apply();
+                zdarzenie("polaczono");
+            }
+            return;
+        }
         if (wynik != RESULT_OK) {
             if (kod == APARAT && zdjecie != null) plik(zdjecie).delete();
             return;
@@ -580,6 +651,39 @@ public class MainActivity extends Activity {
                 else i.putExtra(Intent.EXTRA_STREAM, adresy.get(0));
             }
             runOnUiThread(() -> startActivity(Intent.createChooser(i, "Wyślij przepis")));
+        }
+
+        @JavascriptInterface
+        public String konto() {
+            return MainActivity.this.konto();
+        }
+
+        @JavascriptInterface
+        public void polaczKonto() {
+            Intent i = AccountManager.newChooseAccountIntent(null, null, new String[]{"com.google"}, null, null, null, null);
+            runOnUiThread(() -> startActivityForResult(i, KONTO));
+        }
+
+        @JavascriptInterface
+        public void odlaczKonto() {
+            getSharedPreferences("sync", MODE_PRIVATE).edit().remove("konto").apply();
+        }
+
+        @JavascriptInterface
+        public void token(boolean interaktywnie) {
+            runOnUiThread(() -> popros(interaktywnie));
+        }
+
+        @JavascriptInterface
+        public boolean zapiszPlik(String nazwa, String base64) {
+            try {
+                File tymczasowy = new File(katalog(), "pobieranie.tmp");
+                Files.write(tymczasowy.toPath(), Base64.decode(base64, Base64.DEFAULT));
+                Files.move(tymczasowy.toPath(), plik(nazwa).toPath(), StandardCopyOption.ATOMIC_MOVE);
+                return true;
+            } catch (IOException | IllegalArgumentException e) {
+                return false;
+            }
         }
 
         @JavascriptInterface

@@ -12,12 +12,69 @@ const App = (() => {
     return {
       id: String(p.id), nazwa: String(p.nazwa || 'Przepis'), kategoria: String(p.kategoria || ''),
       tekst: String(p.tekst || ''), opis: String(p.opis || ''), hasla: String(p.hasla || ''),
-      pliki: (p.pliki || []).filter(n => PLIK.test(n)), dodano: Number(p.dodano) || Date.now(), usunieto: Number(p.usunieto) || 0
+      pliki: (p.pliki || []).filter(n => PLIK.test(n)), dodano: Number(p.dodano) || Date.now(), usunieto: Number(p.usunieto) || 0,
+      zmieniono: Number(p.zmieniono) || Number(p.dodano) || Date.now(), trwale: !!p.trwale
     };
   }
 
-  function zapisz() {
+  function utrwal() {
     if (!Android.zapisz(JSON.stringify({ wersja: 1, przepisy }))) alert('Nie udało się zapisać. Sprawdź wolne miejsce w telefonie.');
+  }
+
+  let zaplanowana = 0, trwa = false, ponownie = false, czekaNaToken = false, stan = '';
+
+  function zapisz(p) {
+    if (p) p.zmieniono = Date.now();
+    utrwal();
+    if (p) zaplanujSync();
+  }
+
+  function zaplanujSync() {
+    clearTimeout(zaplanowana);
+    zaplanowana = setTimeout(() => synchronizuj(false), 2000);
+  }
+
+  function status(t) {
+    stan = t;
+    if ($('#stan')) $('#stan').textContent = t;
+  }
+
+  function synchronizuj(recznie) {
+    if (!Android.konto()) return;
+    if (trwa || czekaNaToken) { ponownie = true; return; }
+    czekaNaToken = true;
+    status('Synchronizuję…');
+    Android.token(recznie);
+  }
+
+  async function zTokenem(token) {
+    czekaNaToken = false;
+    trwa = true;
+    try {
+      const w = await Sync.synchronizuj({
+        fetch: (u, o) => fetch(u, o), token, przepisy: () => przepisy,
+        maPlik: async n => PLIK.test(n) && (await fetch('pliki/' + n)).ok,
+        czytajPlik: async n => (await fetch('pliki/' + n)).blob(),
+        zapiszPlik: async (n, b) => {
+          const url = await new Promise((tak, nie) => { const f = new FileReader(); f.onload = () => tak(f.result); f.onerror = nie; f.readAsDataURL(b); });
+          if (!PLIK.test(n) || !Android.zapiszPlik(n, url.slice(url.indexOf(',') + 1))) throw new Error('Nie udało się zapisać zdjęcia');
+        },
+        zastosuj: dane => {
+          const p = popraw(dane);
+          const i = przepisy.findIndex(x => x.id === p.id);
+          if (p.trwale) Android.usunPliki(JSON.stringify(p.pliki));
+          if (i < 0) przepisy.push(p); else przepisy[i] = p;
+          utrwal();
+        }
+      });
+      status('Zsynchronizowano ' + new Date().toLocaleTimeString('pl').slice(0, 5));
+      // formularza edycji nie przerysowujemy, żeby nie skasować wpisywanego tekstu
+      if (w.pobrane) { if (widok.typ === 'lista') wyniki(); else if (widok.typ !== 'edycja') rysuj(); }
+    } catch (e) {
+      status('Synchronizacja nieudana: ' + e.message);
+    }
+    trwa = false;
+    if (ponownie) { ponownie = false; zaplanujSync(); }
   }
 
   function start() {
@@ -25,17 +82,18 @@ const App = (() => {
     // uszkodzonej bazy nie nadpisujemy pustą
     if (json) przepisy = JSON.parse(json).przepisy.map(popraw);
     const granica = Date.now() - DNI_W_KOSZU * 864e5;
-    const stare = przepisy.filter(p => p.usunieto && p.usunieto < granica);
+    const stare = przepisy.filter(p => p.usunieto && !p.trwale && p.usunieto < granica);
     if (stare.length) {
-      przepisy = przepisy.filter(p => !stare.includes(p));
-      zapisz();
+      stare.forEach(p => Object.assign(p, { trwale: true, tekst: '', opis: '', hasla: '', zmieniono: Date.now() }));
+      utrwal();
       Android.usunPliki(JSON.stringify(stare.flatMap(p => p.pliki)));
     }
     rysuj();
     Android.gotowe();
+    synchronizuj(false);
   }
 
-  const aktywne = () => przepisy.filter(p => !p.usunieto);
+  const aktywne = () => przepisy.filter(p => !p.usunieto && !p.trwale);
   const znajdz = id => przepisy.find(p => p.id === id);
   const ikona = k => (Logika.KATEGORIE[k] || ['📄'])[0];
   const czekaj = t => { $('#czekaj b').textContent = t || ''; $('#czekaj').hidden = !t; };
@@ -47,7 +105,7 @@ const App = (() => {
     const p = popraw({ ...dane, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), nazwa, dodano: Date.now() });
     p.kategoria = Logika.kategoria(p.nazwa, p.tekst);
     przepisy.push(p);
-    zapisz();
+    zapisz(p);
     idz('edycja', p.id);
   }
 
@@ -79,6 +137,11 @@ const App = (() => {
           <textarea id="wklej" rows="4" placeholder="Albo wklej tekst przepisu"></textarea><button data-a="wklej">📝 Zapisz tekst</button>
         </details>
         <div class="k"></div><div id="wyniki"></div>
+        <details><summary>🔄 Wspólne przepisy (Dysk Google)</summary>
+          ${Android.konto() ? `<p class="maly">Konto: ${h(Android.konto())}<br><span id="stan">${h(stan)}</span></p>
+            <div class="rzad"><button class="g" data-a="synchronizuj">Synchronizuj</button><button data-a="odlacz">Odłącz konto</button></div>`
+    : `<p class="maly">Wybierz to samo konto na obu telefonach, a przepisy będą wspólne.</p><button class="g" data-a="polacz">Połącz konto Google</button>`}
+        </details>
         <details><summary>💾 Kopia zapasowa i kosz</summary>
           <p class="maly">Przepisy są tylko w tym telefonie. Rób kopię i trzymaj ją w innym miejscu.</p>
           <div class="rzad"><button data-a="eksport">Zapisz kopię</button><button data-a="import">Wczytaj kopię</button><button data-a="kosz">Kosz</button></div>
@@ -107,7 +170,7 @@ const App = (() => {
         <div class="rzad"><button class="g" data-a="zapisz">Zapisz</button></div>`;
     },
     kosz() {
-      const lista = przepisy.filter(p => p.usunieto);
+      const lista = przepisy.filter(p => p.usunieto && !p.trwale);
       ekran.innerHTML = `<button data-a="lista">‹ Lista</button><h1>Kosz</h1><p class="maly">Usuwane na stałe po ${DNI_W_KOSZU} dniach.</p>` +
         (lista.map(p => `<div class="karta"><h2>${h(p.nazwa)}</h2><button data-a="przywroc" data-id="${h(p.id)}">Przywróć</button></div>`).join('') || '<p>Kosz jest pusty.</p>');
     }
@@ -143,16 +206,20 @@ const App = (() => {
       p.opis = $('#e-opis').value.trim();
       p.tekst = $('#e-tekst').value.trim();
       p.hasla = $('#e-hasla').value.trim();
-      zapisz();
+      zapisz(p);
       idz('pokaz', p.id);
     },
     usun() {
       if (!confirm('Przenieść przepis do kosza?')) return;
-      znajdz(widok.id).usunieto = Date.now();
-      zapisz();
+      const p = znajdz(widok.id);
+      p.usunieto = Date.now();
+      zapisz(p);
       idz('lista');
     },
-    przywroc(el) { znajdz(el.dataset.id).usunieto = 0; zapisz(); rysuj(); },
+    przywroc(el) { const p = znajdz(el.dataset.id); p.usunieto = 0; zapisz(p); rysuj(); },
+    polacz: () => Android.polaczKonto(),
+    synchronizuj: () => synchronizuj(true),
+    odlacz() { Android.odlaczKonto(); status(''); rysuj(); },
     wyslij() {
       const p = znajdz(widok.id);
       const tresc = p.pliki.length ? '' : p.tekst;
@@ -174,6 +241,11 @@ const App = (() => {
   });
 
   function zdarzenie(z) {
+    // zdarzenia synchronizacji nie zamykają ekranu oczekiwania innych zadań
+    if (z.typ === 'token') return zTokenem(z.token);
+    if (z.typ === 'bezTokenu') { czekaNaToken = false; return status(z.tekst); }
+    if (z.typ === 'polaczono') { if (widok.typ === 'lista') rysuj(); return synchronizuj(true); }
+    if (z.typ === 'wznowiono') return synchronizuj(false);
     if (z.typ === 'czekaj') return czekaj(z.tekst);
     czekaj('');
     if (z.typ === 'blad' || z.typ === 'info') alert(z.tekst);
@@ -186,10 +258,13 @@ const App = (() => {
       } catch (err) { alert(err.message); }
     } else if (z.typ === 'kopia') {
       try {
-        const mam = new Set(przepisy.map(p => p.id));
-        const nowe = JSON.parse(z.tekst).przepisy.map(popraw).filter(p => !mam.has(p.id));
+        const mam = new Set(przepisy.filter(p => !p.trwale).map(p => p.id));
+        const nowe = JSON.parse(z.tekst).przepisy.map(popraw).filter(p => !p.trwale && !mam.has(p.id));
+        przepisy = przepisy.filter(p => !nowe.some(n => n.id === p.id));
+        nowe.forEach(p => { p.zmieniono = Date.now(); });
         przepisy.push(...nowe);
-        zapisz();
+        utrwal();
+        zaplanujSync();
         idz('lista');
         alert('Wczytano przepisów: ' + nowe.length);
       } catch (err) { alert('Ta kopia jest uszkodzona.'); }

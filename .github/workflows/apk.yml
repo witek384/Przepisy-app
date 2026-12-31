@@ -32,12 +32,22 @@ jobs:
           else
             echo "::warning::Brak sekretu KEYSTORE_BASE64: tej wersji nie da się później zaktualizować bez odinstalowania."
           fi
-      - run: gradle assembleRelease --no-daemon
+      - run: gradle assembleRelease bundleRelease --no-daemon
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
       - run: cp app/build/outputs/apk/release/app-release.apk Przepisy.apk
       - uses: actions/upload-artifact@v4
         with: { name: Przepisy-apk, path: Przepisy.apk }
+      - uses: actions/upload-artifact@v4
+        with: { name: Przepisy-aab-do-Google-Play, path: app/build/outputs/bundle/release/app-release.aab }
+      - name: Czy biblioteki pasują do stron pamięci 16 KB (wymóg Google Play)
+        run: |
+          mkdir -p /tmp/so && unzip -q -o Przepisy.apk 'lib/arm64-v8a/*' -d /tmp/so
+          for f in /tmp/so/lib/arm64-v8a/*.so; do
+            a=$(readelf -lW "$f" | awk '$1=="LOAD"{print $NF}' | sort -u | tr '\n' ' ')
+            echo "$(basename $f): $a"
+            case "$a" in *0x1000\ *|*0x2000\ *) echo "::warning::$(basename $f) nie jest wyrównana do 16 KB";; esac
+          done
       - name: Publiczne wydanie (tylko z main i tylko ze stałym kluczem)
         if: github.ref == 'refs/heads/main' && env.KEYSTORE_FILE != ''
         env:
