@@ -5,6 +5,10 @@ import android.accounts.AccountManager;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.Intent;
+import android.view.WindowInsetsController;
+import android.view.WindowInsets;
+import android.view.View;
+import android.content.res.Configuration;
 import android.content.IntentSender;
 import android.util.Base64;
 import android.graphics.Bitmap;
@@ -108,11 +112,19 @@ public class MainActivity extends Activity {
         FrameLayout ramka = new FrameLayout(this);
         ramka.addView(web);
         ramka.setOnApplyWindowInsetsListener((v, insets) -> {
-            v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
-            return insets;
+            if (android.os.Build.VERSION.SDK_INT < 30) {
+                v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+                return insets.consumeSystemWindowInsets();
+            }
+            int typy = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime();
+            android.graphics.Insets i = insets.getInsets(typy);
+            v.setPadding(i.left, i.top, i.right, i.bottom);
+            // zerujemy to, co już uwzględniliśmy, inaczej WebView odejmie miejsce na klawiaturę drugi raz
+            return new WindowInsets.Builder(insets).setInsets(typy, android.graphics.Insets.NONE).build();
         });
         setContentView(ramka);
+        kolory();
         web.loadUrl(ADRES + "index.html");
         if (stan != null) zdjecie = stan.getString("zdjecie");
         else if ((getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) odbierz(getIntent());
@@ -128,6 +140,24 @@ public class MainActivity extends Activity {
     protected void onRestart() {
         super.onRestart();
         zdarzenie("wznowiono");
+    }
+
+    /** Tło pod paskami systemowymi i kolor ich ikon pasują do jasnego lub ciemnego wyglądu. */
+    private void kolory() {
+        boolean ciemny = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES && android.os.Build.VERSION.SDK_INT >= 29;
+        ((View) web.getParent()).setBackgroundColor(ciemny ? 0xFF0F1115 : 0xFFF4F5F7);
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            int jasne = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            getWindow().getInsetsController().setSystemBarsAppearance(ciemny ? 0 : jasne, jasne);
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        kolory();
     }
 
     @Override
