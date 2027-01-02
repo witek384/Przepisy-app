@@ -93,6 +93,8 @@ class Aktualizacje {
                     Uri.parse("package:" + a.getPackageName())));
             return;
         }
+        probowano = true;
+        android.widget.Toast.makeText(a, "Przygotowuję aktualizację…", android.widget.Toast.LENGTH_SHORT).show();
         praca.execute(() -> {
             try {
                 if (gotowy == null) pobierz();
@@ -114,7 +116,7 @@ class Aktualizacje {
         }
         String tag = w.getString("tag_name");
         int numer = Integer.parseInt(tag.substring(tag.lastIndexOf('.') + 1));
-        int obecny = (int) a.getPackageManager().getPackageInfo(a.getPackageName(), 0).getLongVersionCode();
+        int obecny = a.getPackageManager().getPackageInfo(a.getPackageName(), 0).versionCode;
         File[] stare = a.getCacheDir().listFiles((d, n) -> n.startsWith("aktualizacja-") && !n.equals("aktualizacja-" + numer + ".apk"));
         if (stare != null) for (File f : stare) f.delete();
         if (numer <= obecny) {
