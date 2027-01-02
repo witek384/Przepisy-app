@@ -117,6 +117,21 @@
     return { nazwa: nazwa.slice(0, 100), tekst: linie.join('\n').slice(0, 100000) };
   }
 
-  const Logika = { uprosc, KATEGORIE, kategoria, szukaj, zeStrony };
+  // adres strony bez różnic, które nie zmieniają przepisu (http/https, www, śledzące dopiski)
+  function zrodlo(tekst) {
+    const m = /^Źródło: (https?:\/\/\S+)/m.exec(String(tekst || ''));
+    if (!m) return '';
+    return m[1].replace(/^https?:\/\/(www\.|m\.)?/i, '').split('#')[0]
+      .replace(/([?&])(utm_[^=&]*|fbclid|gclid)=[^&]*/gi, '$1').replace(/\?&+/, '?').replace(/&{2,}/g, '&').replace(/[?&]+$/, '').replace(/\/+(?=\?|$)/, '').toLowerCase();
+  }
+
+  /** Ten sam adres źródłowy albo (dla zdjęć i wklejonych tekstów) identyczna treść. */
+  function duplikat(lista, nowy) {
+    const adres = zrodlo(nowy.tekst);
+    const tresc = slowa(nowy.tekst).join(' ');
+    return lista.find(p => adres ? zrodlo(p.tekst) === adres : tresc.length >= 40 && slowa(p.tekst).join(' ') === tresc);
+  }
+
+  const Logika = { uprosc, KATEGORIE, kategoria, szukaj, zeStrony, duplikat };
   if (typeof module !== 'undefined') module.exports = Logika; else cel.Logika = Logika;
 })(this);

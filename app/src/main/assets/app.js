@@ -117,6 +117,11 @@ const App = (() => {
   function nowy(dane) {
     const nazwa = (dane.nazwa || (dane.tekst || '').split('\n').find(l => l.trim()) || 'Nowy przepis').trim().slice(0, 80);
     const p = popraw({ ...dane, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), nazwa, dodano: Date.now() });
+    const jest = Logika.duplikat(aktywne(), p);
+    if (jest && !confirm('Ten przepis chyba już masz: „' + jest.nazwa + '”.\n\nOK – dodaj drugi raz\nAnuluj – pokaż ten, który masz')) {
+      if (p.pliki.length) Android.usunPliki(JSON.stringify(p.pliki));
+      return idz('pokaz', jest.id);
+    }
     p.kategoria = Logika.kategoria(p.nazwa, p.tekst);
     przepisy.push(p);
     zapisz(p);
