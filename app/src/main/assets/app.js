@@ -43,7 +43,8 @@ const App = (() => {
   function baner() {
     if ($('#akt')) $('#akt').innerHTML = nowaWersja ? `<div class="karta"><b>Dostępna aktualizacja ${h(nowaWersja)}</b>
       <p class="maly">Na nowszych telefonach zainstaluje się sama po schowaniu aplikacji.</p>
-      <div class="rzad"><button class="g" data-a="aktualizuj">Zainstaluj teraz</button></div></div>` : '';
+      <div class="rzad"><button class="g" data-a="aktualizuj">Zainstaluj teraz</button></div>
+      <p class="maly">Nie działa? <a href="https://github.com/witek384/Przepisy-app/releases/latest">Pobierz przez przeglądarkę</a></p></div>` : '';
   }
 
   function status(t) {

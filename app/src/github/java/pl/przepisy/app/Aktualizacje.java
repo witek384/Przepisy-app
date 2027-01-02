@@ -34,6 +34,7 @@ import java.util.function.Consumer;
 class Aktualizacje {
     private static final String WYDANIE = "https://api.github.com/repos/witek384/Przepisy-app/releases/latest";
     static volatile boolean widoczna;
+    private static Aktualizacje ekran;
 
     private final Activity a;
     private final Consumer<String> powiadom;
@@ -60,6 +61,8 @@ class Aktualizacje {
 
     void pokazana() {
         widoczna = true;
+        ekran = this;
+        pokazWynik(60_000);
         if (System.currentTimeMillis() - sprawdzono < 3_600_000) return;
         sprawdzono = System.currentTimeMillis();
         praca.execute(() -> {
@@ -69,6 +72,32 @@ class Aktualizacje {
                 sprawdzono = 0; // np. brak internetu: spróbujemy przy następnym otwarciu
             }
         });
+    }
+
+    /** Wynik ostatniej próby instalacji; pusty opis kasuje zapis. */
+    static void zapisz(android.content.Context c, String opis) {
+        c.getSharedPreferences("aktualizacja", 0).edit()
+                .putString("wynik", opis).putLong("czas", System.currentTimeMillis()).apply();
+    }
+
+    static void pokazTeraz() {
+        if (widoczna && ekran != null) ekran.pokazWynik(0);
+    }
+
+    private void pokazWynik(long minWiek) {
+        android.content.SharedPreferences s = a.getSharedPreferences("aktualizacja", 0);
+        String wynik = s.getString("wynik", "");
+        if (wynik.isEmpty() || System.currentTimeMillis() - s.getLong("czas", 0) < minWiek || a.isFinishing()) return;
+        s.edit().clear().apply();
+        try {
+            // po udanej aktualizacji stary zapis nie ma znaczenia
+            int numer = Integer.parseInt(wynik.substring(0, wynik.indexOf(':')));
+            if (a.getPackageManager().getPackageInfo(a.getPackageName(), 0).versionCode >= numer) return;
+        } catch (Exception ignored) {
+            return;
+        }
+        new android.app.AlertDialog.Builder(a).setTitle("Aktualizacja się nie zainstalowała")
+                .setMessage("Wersja 1.0." + wynik).setPositiveButton("OK", null).show();
     }
 
     /** Jak w sklepie: instalacja po cichu, gdy nikt nie patrzy i nic nie jest w trakcie. */
@@ -176,7 +205,8 @@ class Aktualizacje {
                 s.fsync(wy);
             }
             int flagi = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
-            s.commit(PendingIntent.getBroadcast(a, id, new Intent(a, WynikInstalacji.class), flagi).getIntentSender());
+            zapisz(a, nowa + ": instalator nie odpowiedział");
+            s.commit(PendingIntent.getBroadcast(a, id, new Intent(a, WynikInstalacji.class).putExtra("numer", nowa), flagi).getIntentSender());
         }
     }
 }

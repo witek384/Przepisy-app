@@ -4,19 +4,21 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInstaller;
-import android.widget.Toast;
 
 public class WynikInstalacji extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {
         int stan = i.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
-        if (!Aktualizacje.widoczna) return; // przycisk na ekranie pozwoli spróbować ponownie
-        if (stan == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+        int numer = i.getIntExtra("numer", 0);
+        if (stan == PackageInstaller.STATUS_SUCCESS) {
+            Aktualizacje.zapisz(c, "");
+        } else if (stan == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            Aktualizacje.zapisz(c, numer + ": nie zatwierdzono instalacji w oknie systemowym");
             Intent pytanie = i.getParcelableExtra(Intent.EXTRA_INTENT);
-            if (pytanie != null) c.startActivity(pytanie.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        } else if (stan != PackageInstaller.STATUS_SUCCESS && stan != PackageInstaller.STATUS_FAILURE_ABORTED) {
-            Toast.makeText(c, "Aktualizacja nieudana: " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE),
-                    Toast.LENGTH_LONG).show();
+            if (pytanie != null && Aktualizacje.widoczna) c.startActivity(pytanie.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } else {
+            Aktualizacje.zapisz(c, numer + ": błąd " + stan + " " + i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+            Aktualizacje.pokazTeraz();
         }
     }
 }
