@@ -28,3 +28,23 @@ require('node:test')('duplikaty: ten sam adres albo ta sama treść', () => {
   assert.strictEqual(L.duplikat(lista, { tekst: 'Źródło: https://przyklad.pl/?p=12' }), undefined);
   assert.strictEqual(L.duplikat([{ tekst: '' }], { tekst: '' }), undefined);
 });
+
+require('node:test')('YouTube: różne linki, opis filmu, duplikaty', () => {
+  const assert = require('node:assert');
+  const L = require('../app/src/main/assets/logic.js');
+  for (const a of ['https://youtu.be/AbC_dEf-123?si=x', 'https://m.youtube.com/watch?app=m&v=AbC_dEf-123', 'https://www.youtube.com/shorts/AbC_dEf-123']) {
+    assert.strictEqual(L.youtube(a), 'AbC_dEf-123');
+  }
+  assert.strictEqual(L.youtube('https://przyklad.pl/watch?v=AbC_dEf-123'), '');
+  const opis = 'Składniki:\n- "ser" 1 kg \\ masło';
+  const doc = {
+    title: 'Sernik babci - YouTube',
+    querySelector: () => null,
+    querySelectorAll: () => [{ textContent: 'var a=1;' }, { textContent: 'var ytInitialPlayerResponse = ' + JSON.stringify({ videoDetails: { shortDescription: opis, x: 'y' } }) }]
+  };
+  const w = L.zeStrony(doc, 'https://youtu.be/AbC_dEf-123');
+  assert.strictEqual(w.nazwa, 'Sernik babci');
+  assert.ok(w.tekst.endsWith(opis));
+  assert.strictEqual(L.duplikat([w], { tekst: 'Źródło: https://www.youtube.com/watch?v=AbC_dEf-123' }), w);
+  assert.strictEqual(L.duplikat([w], { tekst: 'Źródło: https://youtu.be/abc_def-123' }), undefined);
+});

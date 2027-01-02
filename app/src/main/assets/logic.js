@@ -86,6 +86,7 @@
 
   /** doc to wynik DOMParser: skrypty strony nie są uruchamiane. Zwraca {nazwa, tekst}. */
   function zeStrony(doc, adres) {
+    if (youtube(adres)) return zYoutube(doc, adres);
     let dane = null;
     doc.querySelectorAll('script[type="application/ld+json"]').forEach(s => {
       try { dane = dane || znajdzPrzepis(JSON.parse(s.textContent)); } catch (e) { /* uszkodzony blok */ }
@@ -117,10 +118,32 @@
     return { nazwa: nazwa.slice(0, 100), tekst: linie.join('\n').slice(0, 100000) };
   }
 
+  /** Identyfikator filmu z dowolnej postaci linku YouTube albo ''. */
+  function youtube(adres) {
+    const m = /^https?:\/\/(?:(?:www\.|m\.|music\.)?youtube\.com\/(?:watch\?(?:[^#\s]*&)?v=|shorts\/|live\/|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/i.exec(String(adres));
+    return m ? m[1] : '';
+  }
+
+  // opis filmu siedzi w danych strony jako "shortDescription":"..."
+  function zYoutube(doc, adres) {
+    let opis = null;
+    doc.querySelectorAll('script').forEach(s => {
+      const m = opis === null && /"shortDescription":"([^"\\]*(?:\\.[^"\\]*)*)"/.exec(s.textContent);
+      if (m) opis = JSON.parse('"' + m[1] + '"');
+    });
+    if (opis === null) throw new Error('Nie udało się odczytać opisu filmu. Skopiuj opis w YouTube i wklej go ręcznie.');
+    const meta = doc.querySelector('meta[property="og:title"]');
+    const nazwa = czysto((meta && meta.getAttribute('content')) || String(doc.title || '').replace(/ - YouTube$/, '')) || 'Przepis z YouTube';
+    const tekst = ['Źródło: ' + adres, '', opis.trim() || '(Film nie ma opisu. Możesz wkleić tu transkrypcję.)'].join('\n');
+    return { nazwa: nazwa.slice(0, 100), tekst: tekst.slice(0, 100000) };
+  }
+
   // adres strony bez różnic, które nie zmieniają przepisu (http/https, www, śledzące dopiski)
   function zrodlo(tekst) {
     const m = /^Źródło: (https?:\/\/\S+)/m.exec(String(tekst || ''));
     if (!m) return '';
+    const yt = youtube(m[1]);
+    if (yt) return 'youtube/' + yt;
     return m[1].replace(/^https?:\/\/(www\.|m\.)?/i, '').split('#')[0]
       .replace(/([?&])(utm_[^=&]*|fbclid|gclid)=[^&]*/gi, '$1').replace(/\?&+/, '?').replace(/&{2,}/g, '&').replace(/[?&]+$/, '').replace(/\/+(?=\?|$)/, '').toLowerCase();
   }
@@ -132,6 +155,6 @@
     return lista.find(p => adres ? zrodlo(p.tekst) === adres : tresc.length >= 40 && slowa(p.tekst).join(' ') === tresc);
   }
 
-  const Logika = { uprosc, KATEGORIE, kategoria, szukaj, zeStrony, duplikat };
+  const Logika = { uprosc, KATEGORIE, kategoria, szukaj, zeStrony, duplikat, youtube };
   if (typeof module !== 'undefined') module.exports = Logika; else cel.Logika = Logika;
 })(this);

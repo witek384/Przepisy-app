@@ -647,6 +647,11 @@ public class MainActivity extends Activity {
                 c.setReadTimeout(20000);
                 c.setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Przepisy");
                 c.setRequestProperty("Accept-Language", "pl");
+                if ("www.youtube.com".equals(url.getHost())) {
+                    // bez tego YouTube w Europie zwraca stronę z pytaniem o ciasteczka; SOCS=CAI = „odrzuć”
+                    c.setRequestProperty("Cookie", "SOCS=CAI");
+                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0 Safari/537.36");
+                }
                 try (InputStream we = c.getInputStream()) {
                     zdarzenie("strona", "adres", adres, "html", dekoduj(czytaj(we), c.getContentType()));
                 } finally {
@@ -713,6 +718,14 @@ public class MainActivity extends Activity {
             } catch (IOException | IllegalArgumentException e) {
                 return false;
             }
+        }
+
+        @JavascriptInterface
+        public void niegas(boolean w) {
+            runOnUiThread(() -> {
+                if (w) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            });
         }
 
         @JavascriptInterface

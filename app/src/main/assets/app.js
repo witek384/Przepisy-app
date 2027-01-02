@@ -3,7 +3,7 @@ const App = (() => {
   const $ = s => document.querySelector(s);
   const ekran = $('#ekran');
   const DNI_W_KOSZU = 30;
-  let przepisy = [], widok = { typ: 'lista' }, fraza = '', filtr = null, nowaWersja = '';
+  let przepisy = [], widok = { typ: 'lista' }, fraza = '', filtr = null, nowaWersja = '', gotowanie = '', ocrDla = '';
 
   const h = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const PLIK = /^[A-Za-z0-9_-]+\.[a-z0-9]{1,5}$/;
@@ -37,7 +37,7 @@ const App = (() => {
   // mówi części natywnej, czy można teraz po cichu zainstalować aktualizację
   function stanWolne() {
     const wpisane = ['#link', '#wklej'].some(s => $(s) && $(s).value);
-    Android.wolne(widok.typ !== 'edycja' && !wpisane && !trwa && !czekaNaToken && $('#czekaj').hidden);
+    Android.wolne(widok.typ !== 'edycja' && !gotowanie && !wpisane && !trwa && !czekaNaToken && $('#czekaj').hidden);
   }
 
   function baner() {
@@ -61,9 +61,56 @@ const App = (() => {
     Android.token(recznie);
   }
 
+  // Google przyjmuje do OCR obrazy do ok. 2 MB
+  async function dlaOcr(blob) {
+    const b = await createImageBitmap(blob);
+    const c = document.createElement('canvas');
+    for (let skala = Math.min(1, 2000 / b.width); ; skala *= 0.8) {
+      c.width = Math.round(b.width * skala);
+      c.height = Math.round(b.height * skala);
+      c.getContext('2d').drawImage(b, 0, 0, c.width, c.height);
+      const wynik = await new Promise(tak => c.toBlob(tak, 'image/jpeg', 0.85));
+      if (wynik.size < 2e6) return wynik;
+    }
+  }
+
+  async function dokladnyOdczyt(token, id) {
+    const p = znajdz(id);
+    try {
+      const strony = [];
+      for (const [i, n] of p.pliki.entries()) {
+        czekaj(`Google odczytuje stronę ${i + 1} z ${p.pliki.length}…`);
+        const obraz = await dlaOcr(await (await fetch('pliki/' + n)).blob());
+        strony.push(await Sync.ocr({ fetch: (u, o) => fetch(u, o), token }, obraz));
+      }
+      const tekst = strony.filter(Boolean).join('\n\n');
+      czekaj('');
+      if (!tekst) alert('Google nie znalazł tekstu na zdjęciu.');
+      else if (confirm('Zastąpić odczytany tekst tym?\n\n' + tekst.slice(0, 600) + (tekst.length > 600 ? '…' : ''))) {
+        const teraz = znajdz(id);
+        teraz.tekst = tekst;
+        if (!teraz.kategoria) teraz.kategoria = Logika.kategoria(teraz.nazwa, tekst);
+        zapisz(teraz);
+        if (widok.typ === 'pokaz') rysuj();
+      }
+    } catch (e) {
+      czekaj('');
+      alert('Nie udało się odczytać: ' + e.message);
+    }
+  }
+
   async function zTokenem(token) {
     czekaNaToken = false;
     trwa = true;
+    if (ocrDla) {
+      const id = ocrDla;
+      ocrDla = '';
+      await dokladnyOdczyt(token, id);
+      trwa = false;
+      stanWolne();
+      if (ponownie) { ponownie = false; zaplanujSync(); }
+      return;
+    }
     try {
       const w = await Sync.synchronizuj({
         fetch: (u, o) => fetch(u, o), token, przepisy: () => przepisy,
@@ -177,9 +224,12 @@ const App = (() => {
     pokaz(p) {
       ekran.innerHTML = `<button data-a="lista">‹ Lista</button><h1>${h(p.nazwa)}</h1><span class="p">${ikona(p.kategoria)} ${h(p.kategoria || 'Bez kategorii')}</span>
         <div class="rzad"><button class="g" data-a="wyslij">Wyślij</button><button data-a="edycja">Edytuj</button><button class="u" data-a="usun">Usuń</button></div>
+        <div class="rzad"><button class="${gotowanie ? 'g' : ''}" data-a="gotowanie">👨‍🍳 ${gotowanie ? 'Zakończ gotowanie' : 'Tryb gotowania'}</button></div>
+        ${gotowanie ? '<p class="maly">Ekran nie będzie gasł, a tekst jest większy.</p>' : ''}
         ${p.pliki.map(n => `<img src="pliki/${h(n)}" alt="Oryginał">`).join('')}
+        ${p.pliki.length && Android.konto() ? '<div class="rzad"><button data-a="ocr">🔍 Odczytaj dokładniej (Google)</button></div>' : ''}
         ${p.opis ? `<h2>Opis wykonania</h2><div class="karta tresc">${h(p.opis)}</div>` : ''}
-        ${p.tekst ? (p.pliki.length ? `<details><summary>Odczytany tekst (może mieć błędy)</summary><div class="tresc">${h(p.tekst)}</div></details>` : `<div class="karta tresc">${h(p.tekst)}</div>`) : ''}`;
+        ${p.tekst ? (p.pliki.length ? `<details${gotowanie ? ' open' : ''}><summary>Odczytany tekst (może mieć błędy)</summary><div class="tresc">${h(p.tekst)}</div></details>` : `<div class="karta tresc">${h(p.tekst)}</div>`) : ''}`;
     },
     edycja(p) {
       const opcje = [''].concat(Object.keys(Logika.KATEGORIE)).map(k => `<option value="${h(k)}"${k === p.kategoria ? ' selected' : ''}>${h(k || 'Bez kategorii')}</option>`).join('');
@@ -203,6 +253,9 @@ const App = (() => {
   function rysuj() {
     const p = widok.id && znajdz(widok.id);
     if ((widok.typ === 'pokaz' || widok.typ === 'edycja') && !p) widok = { typ: 'lista' };
+    if (widok.typ !== 'pokaz' || widok.id !== gotowanie) gotowanie = '';
+    ekran.classList.toggle('gotuj', !!gotowanie);
+    Android.niegas(!!gotowanie);
     EKRANY[widok.typ](p);
     stanWolne();
   }
@@ -214,6 +267,14 @@ const App = (() => {
     filtr: el => { filtr = JSON.parse(el.dataset.v); chipy(); wyniki(); },
     aparat: () => Android.aparat(), pliki: () => Android.wybierzPliki(),
     eksport: () => { zapisz(); Android.eksport(); }, import: () => Android.importKopii(),
+    gotowanie() { gotowanie = gotowanie ? '' : widok.id; rysuj(); },
+    ocr() {
+      if (trwa || czekaNaToken) return alert('Trwa synchronizacja. Spróbuj za chwilę.');
+      ocrDla = widok.id;
+      czekaNaToken = true;
+      czekaj('Łączę z Google…');
+      Android.token(true);
+    },
     zglos: () => Android.zglosBlad(), aktualizuj: () => Android.aktualizuj(),
     link() { pobierz($('#link').value); },
     wklej() { const t = $('#wklej').value.trim(); if (t) nowy({ tekst: t }); },
@@ -258,7 +319,8 @@ const App = (() => {
     const a = (String(adres).match(/https?:\/\/\S+/) || [])[0];
     if (!a) return alert('Wklej adres strony zaczynający się od https://');
     czekaj('Pobieram przepis…');
-    Android.pobierz(a);
+    const film = Logika.youtube(a);
+    Android.pobierz(film ? 'https://www.youtube.com/watch?v=' + film : a);
   }
 
   document.addEventListener('click', e => {
@@ -272,7 +334,12 @@ const App = (() => {
     if (z.typ === 'aktualizacja') { nowaWersja = z.wersja; return baner(); }
     // zdarzenia synchronizacji nie zamykają ekranu oczekiwania innych zadań
     if (z.typ === 'token') return zTokenem(z.token);
-    if (z.typ === 'bezTokenu') { czekaNaToken = false; stanWolne(); return status(z.tekst); }
+    if (z.typ === 'bezTokenu') {
+      czekaNaToken = false;
+      if (ocrDla) { ocrDla = ''; czekaj(''); alert(z.tekst); }
+      stanWolne();
+      return status(z.tekst);
+    }
     if (z.typ === 'polaczono') { if (widok.typ === 'lista') rysuj(); return synchronizuj(true); }
     if (z.typ === 'wznowiono') return synchronizuj(false);
     if (z.typ === 'czekaj') return czekaj(z.tekst);

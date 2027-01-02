@@ -57,3 +57,19 @@ test('dwa telefony: dodanie, edycja, konflikt i usunięcie', async () => {
   assert.strictEqual(b.lista[0].trwale, true);
   assert.ok(![...d.pliki.values()].some(f => f.name === 'x.jpg'));
 });
+
+test('OCR Google: wgrywa jako Dokument, czyści tekst i kasuje plik tymczasowy', async () => {
+  const { ocr } = require('../app/src/main/assets/sync.js');
+  const wywolania = [];
+  const fetch = async (url, o = {}) => {
+    wywolania.push([o.method || 'GET', url]);
+    if (url.includes('/upload/')) {
+      assert.ok((await o.body.text()).includes('application/vnd.google-apps.document'));
+      return { ok: true, json: async () => ({ id: 'x1' }) };
+    }
+    return { ok: true, text: async () => '\uFEFF________________\r\n\r\nSernik\r\n\r\n\r\n\r\n1 kg sera\r\n' };
+  };
+  assert.strictEqual(await ocr({ fetch, token: 't' }, new Blob(['x'])), 'Sernik\n\n1 kg sera');
+  assert.deepStrictEqual(wywolania.map(w => w[0]), ['POST', 'GET', 'DELETE']);
+  assert.ok(wywolania[0][1].includes('ocrLanguage=pl'));
+});

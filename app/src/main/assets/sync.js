@@ -90,6 +90,28 @@
     return wynik;
   }
 
-  const Sync = { synchronizuj };
+  /** OCR Google: obraz wgrany jako Dokument, pobrany jako tekst i od razu skasowany. */
+  async function ocr(o, obraz) {
+    async function api(url, opcje = {}) {
+      const r = await o.fetch(url, { ...opcje, headers: { ...opcje.headers, Authorization: 'Bearer ' + o.token } });
+      if (!r.ok) throw new Error('Dysk Google odpowiedział błędem ' + r.status);
+      return r;
+    }
+    const granica = 'przepisy' + Math.random().toString(36).slice(2);
+    const opis = { name: 'ocr-tymczasowy', mimeType: 'application/vnd.google-apps.document' };
+    const cialo = new Blob([`--${granica}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(opis)}\r\n--${granica}\r\nContent-Type: image/jpeg\r\n\r\n`, obraz, `\r\n--${granica}--`]);
+    const { id } = await (await api(UPLOAD + '?uploadType=multipart&ocrLanguage=pl&fields=id', {
+      method: 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + granica }, body: cialo
+    })).json();
+    try {
+      const tekst = await (await api(API + '/' + id + '/export?mimeType=text/plain')).text();
+      // eksport dodaje znacznik BOM i linię z podkreśleń w miejscu obrazka
+      return tekst.replace(/^\uFEFF/, '').replace(/\r/g, '').replace(/^_{5,}$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
+    } finally {
+      await api(API + '/' + id, { method: 'DELETE' }).catch(() => {});
+    }
+  }
+
+  const Sync = { synchronizuj, ocr };
   if (typeof module !== 'undefined') module.exports = Sync; else cel.Sync = Sync;
 })(this);
