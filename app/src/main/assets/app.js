@@ -383,12 +383,37 @@ const App = (() => {
     }
   }
 
+  // przy każdej zmianie widocznej dla użytkownika: zwiększ NOWOSCI i wpisz, co doszło
+  const NOWOSCI = 1;
+  const CO_NOWEGO = [
+    '👎 „Nie polecam” przy przepisie. Takie przepisy trafiają do zakładki „Niepolecane”.',
+    '⚙️ Konto Google, kosz i kopia są teraz w „Ustawieniach” na dole.',
+    '💬 To okienko: po aktualizacji pokaże, co się zmieniło.'
+  ];
+
+  function coNowego() {
+    try {
+      if (Number(localStorage.getItem('nowosci')) >= NOWOSCI) return;
+      // przy pierwszej instalacji (pusta baza) nie ma czego ogłaszać
+      if (!przepisy.length) return localStorage.setItem('nowosci', NOWOSCI);
+    } catch (e) { return; }
+    $('#nowosci ul').innerHTML = CO_NOWEGO.map(t => `<li>${h(t)}</li>`).join('');
+    $('#nowosci').hidden = false;
+    $('#nowosci button').onclick = zamknijNowosci;
+  }
+
+  function zamknijNowosci() {
+    localStorage.setItem('nowosci', NOWOSCI);
+    $('#nowosci').hidden = true;
+  }
+
   function wstecz() {
+    if (!$('#nowosci').hidden) { zamknijNowosci(); return true; }
     if (widok.typ === 'lista') return false;
     idz(widok.typ === 'edycja' ? 'pokaz' : 'lista', widok.id);
     return true;
   }
 
-  try { start(); } catch (e) { ekran.textContent = 'Nie udało się wczytać bazy przepisów: ' + e.message; }
+  try { start(); coNowego(); } catch (e) { ekran.textContent = 'Nie udało się wczytać bazy przepisów: ' + e.message; }
   return { zdarzenie, wstecz };
 })();

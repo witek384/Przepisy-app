@@ -25,6 +25,10 @@ summary{padding:13px 0;font-weight:650}
 img{width:100%;border-radius:14px;margin:8px 0}
 .maly{color:var(--szary);font-size:14px}
 .gotuj .tresc{font-size:21px;line-height:1.7}
+#nowosci{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center}
+#nowosci>div{background:var(--karta);border-radius:18px;padding:20px;width:85%;max-width:360px;max-height:80%;overflow:auto}
+#nowosci ul{padding-left:20px;line-height:1.5}
+#nowosci button{width:100%}
 #czekaj{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center}
 #czekaj>div{background:var(--karta);border-radius:18px;padding:24px;text-align:center;width:80%;max-width:320px}
 #czekaj i{display:block;width:44px;height:44px;margin:0 auto 12px;border:5px solid var(--ramka);border-top-color:var(--akcent);border-radius:50%;animation:ob 1s linear infinite}

@@ -86,6 +86,7 @@ public class MainActivity extends Activity {
         aktualizacje = new Aktualizacje(this, w -> zdarzenie("aktualizacja", "wersja", w));
         web = new WebView(this);
         web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setDomStorageEnabled(true); // pamięta, które „Co nowego” już było
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
         web.addJavascriptInterface(new Most(), "Android");
