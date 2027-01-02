@@ -4,6 +4,9 @@ const App = (() => {
   const ekran = $('#ekran');
   const DNI_W_KOSZU = 30;
   let przepisy = [], widok = { typ: 'lista' }, fraza = '', filtr = null, nowaWersja = '', gotowanie = '', ocrDla = '';
+  let ustawienia = false;
+  // błąd synchronizacji widać także przy zwiniętych ustawieniach
+  const ostrzezenie = t => /nieudana|zalogować|błąd/i.test(t) ? '⚠️' : '';
 
   const h = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const PLIK = /^[A-Za-z0-9_-]+\.[a-z0-9]{1,5}$/;
@@ -49,6 +52,7 @@ const App = (() => {
 
   function status(t) {
     stan = t;
+    if ($('#ostrz')) $('#ostrz').textContent = ostrzezenie(t);
     if ($('#stan')) $('#stan').textContent = t;
   }
 
@@ -205,17 +209,17 @@ const App = (() => {
           <textarea id="wklej" rows="4" placeholder="Albo wklej tekst przepisu"></textarea><button data-a="wklej">📝 Zapisz tekst</button>
         </details>
         <div class="k"></div><div id="wyniki"></div>
-        <details><summary>🔄 Wspólne przepisy (Dysk Google)</summary>
-          ${Android.konto() ? `<p class="maly">Konto: ${h(Android.konto())}<br><span id="stan">${h(stan)}</span></p>
+        <details id="ust"${ustawienia ? ' open' : ''}><summary>⚙️ Ustawienia <span id="ostrz">${ostrzezenie(stan)}</span></summary>
+          ${Android.konto() ? `<p class="maly">Wspólne przepisy: ${h(Android.konto())}<br><span id="stan">${h(stan)}</span></p>
             <div class="rzad"><button class="g" data-a="synchronizuj">Synchronizuj</button><button data-a="odlacz">Odłącz konto</button></div>`
-    : `<p class="maly">Wybierz to samo konto na obu telefonach, a przepisy będą wspólne.</p><button class="g" data-a="polacz">Połącz konto Google</button>`}
-        </details>
-        <details><summary>💾 Kopia zapasowa i kosz</summary>
-          <p class="maly">Przepisy są tylko w tym telefonie. Rób kopię i trzymaj ją w innym miejscu.</p>
-          <div class="rzad"><button data-a="eksport">Zapisz kopię</button><button data-a="import">Wczytaj kopię</button><button data-a="kosz">Kosz</button></div>
-        </details>
-        <div class="rzad"><button data-a="zglos">✉️ Zgłoś błąd</button></div>
-        <p class="maly">Wersja ${h(Android.wersja())}</p>`;
+    : `<p class="maly">Wybierz to samo konto Google na obu telefonach, a przepisy będą wspólne.</p><button class="g" data-a="polacz">Połącz konto Google</button>`}
+          <div class="rzad"><button data-a="kosz">🗑️ Kosz</button><button data-a="zglos">✉️ Zgłoś błąd</button></div>
+          <p class="maly">${Android.konto() ? 'Synchronizacja to nie kopia: błędna zmiana trafia na oba telefony. Warto czasem zapisać kopię.'
+    : 'Przepisy są tylko w tym telefonie. Rób kopię i trzymaj ją w innym miejscu.'}</p>
+          <div class="k"><button data-a="eksport">Zapisz kopię</button><button data-a="import">Wczytaj kopię</button></div>
+          <p class="maly">Wersja ${h(Android.wersja())}</p>
+        </details>`;
+      $('#ust').ontoggle = e => { ustawienia = e.target.open; };
       baner();
       chipy();
       wyniki();
