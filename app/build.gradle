@@ -24,6 +24,12 @@ android {
             }
         }
     }
+    // github: APK z własnym aktualizatorem; play: do sklepu, bez niego
+    flavorDimensions "kanal"
+    productFlavors {
+        github { dimension "kanal" }
+        play { dimension "kanal" }
+    }
     buildTypes {
         release {
             signingConfig klucz ? signingConfigs.staly : signingConfigs.debug

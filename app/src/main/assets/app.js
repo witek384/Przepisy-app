@@ -3,7 +3,7 @@ const App = (() => {
   const $ = s => document.querySelector(s);
   const ekran = $('#ekran');
   const DNI_W_KOSZU = 30;
-  let przepisy = [], widok = { typ: 'lista' }, fraza = '', filtr = null;
+  let przepisy = [], widok = { typ: 'lista' }, fraza = '', filtr = null, nowaWersja = '';
 
   const h = t => String(t == null ? '' : t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const PLIK = /^[A-Za-z0-9_-]+\.[a-z0-9]{1,5}$/;
@@ -34,6 +34,18 @@ const App = (() => {
     zaplanowana = setTimeout(() => synchronizuj(false), 2000);
   }
 
+  // mówi części natywnej, czy można teraz po cichu zainstalować aktualizację
+  function stanWolne() {
+    const wpisane = ['#link', '#wklej'].some(s => $(s) && $(s).value);
+    Android.wolne(widok.typ !== 'edycja' && !wpisane && !trwa && !czekaNaToken && $('#czekaj').hidden);
+  }
+
+  function baner() {
+    if ($('#akt')) $('#akt').innerHTML = nowaWersja ? `<div class="karta"><b>Dostępna aktualizacja ${h(nowaWersja)}</b>
+      <p class="maly">Na nowszych telefonach zainstaluje się sama po schowaniu aplikacji.</p>
+      <div class="rzad"><button class="g" data-a="aktualizuj">Zainstaluj teraz</button></div></div>` : '';
+  }
+
   function status(t) {
     stan = t;
     if ($('#stan')) $('#stan').textContent = t;
@@ -44,6 +56,7 @@ const App = (() => {
     if (trwa || czekaNaToken) { ponownie = true; return; }
     czekaNaToken = true;
     status('Synchronizuję…');
+    stanWolne();
     Android.token(recznie);
   }
 
@@ -74,6 +87,7 @@ const App = (() => {
       status('Synchronizacja nieudana: ' + e.message);
     }
     trwa = false;
+    stanWolne();
     if (ponownie) { ponownie = false; zaplanujSync(); }
   }
 
@@ -96,7 +110,7 @@ const App = (() => {
   const aktywne = () => przepisy.filter(p => !p.usunieto && !p.trwale);
   const znajdz = id => przepisy.find(p => p.id === id);
   const ikona = k => (Logika.KATEGORIE[k] || ['📄'])[0];
-  const czekaj = t => { $('#czekaj b').textContent = t || ''; $('#czekaj').hidden = !t; };
+  const czekaj = t => { $('#czekaj b').textContent = t || ''; $('#czekaj').hidden = !t; stanWolne(); };
 
   function idz(typ, id) { widok = { typ, id }; rysuj(); window.scrollTo(0, 0); }
 
@@ -129,6 +143,7 @@ const App = (() => {
   const EKRANY = {
     lista() {
       ekran.innerHTML = `<h1>Moje przepisy</h1>
+        <div id="akt"></div>
         <input type="search" id="q" placeholder="Szukaj, np. sernik rodzynki" value="${h(fraza)}">
         <details><summary>➕ Dodaj nowy przepis</summary>
           <div class="rzad"><button class="g" data-a="aparat">📷 Aparat</button><button class="g" data-a="pliki">🖼️ Zdjęcia / PDF</button></div>
@@ -146,7 +161,9 @@ const App = (() => {
           <p class="maly">Przepisy są tylko w tym telefonie. Rób kopię i trzymaj ją w innym miejscu.</p>
           <div class="rzad"><button data-a="eksport">Zapisz kopię</button><button data-a="import">Wczytaj kopię</button><button data-a="kosz">Kosz</button></div>
         </details>
-        <div class="rzad"><button data-a="zglos">✉️ Zgłoś błąd</button></div>`;
+        <div class="rzad"><button data-a="zglos">✉️ Zgłoś błąd</button></div>
+        <p class="maly">Wersja ${h(Android.wersja())}</p>`;
+      baner();
       chipy();
       wyniki();
       $('#q').oninput = e => { fraza = e.target.value; wyniki(); };
@@ -181,6 +198,7 @@ const App = (() => {
     const p = widok.id && znajdz(widok.id);
     if ((widok.typ === 'pokaz' || widok.typ === 'edycja') && !p) widok = { typ: 'lista' };
     EKRANY[widok.typ](p);
+    stanWolne();
   }
 
   const AKCJE = {
@@ -190,7 +208,7 @@ const App = (() => {
     filtr: el => { filtr = JSON.parse(el.dataset.v); chipy(); wyniki(); },
     aparat: () => Android.aparat(), pliki: () => Android.wybierzPliki(),
     eksport: () => { zapisz(); Android.eksport(); }, import: () => Android.importKopii(),
-    zglos: () => Android.zglosBlad(),
+    zglos: () => Android.zglosBlad(), aktualizuj: () => Android.aktualizuj(),
     link() { pobierz($('#link').value); },
     wklej() { const t = $('#wklej').value.trim(); if (t) nowy({ tekst: t }); },
     zapisz() {
@@ -242,10 +260,13 @@ const App = (() => {
     if (el) AKCJE[el.dataset.a](el);
   });
 
+  document.addEventListener('input', stanWolne);
+
   function zdarzenie(z) {
+    if (z.typ === 'aktualizacja') { nowaWersja = z.wersja; return baner(); }
     // zdarzenia synchronizacji nie zamykają ekranu oczekiwania innych zadań
     if (z.typ === 'token') return zTokenem(z.token);
-    if (z.typ === 'bezTokenu') { czekaNaToken = false; return status(z.tekst); }
+    if (z.typ === 'bezTokenu') { czekaNaToken = false; stanWolne(); return status(z.tekst); }
     if (z.typ === 'polaczono') { if (widok.typ === 'lista') rysuj(); return synchronizuj(true); }
     if (z.typ === 'wznowiono') return synchronizuj(false);
     if (z.typ === 'czekaj') return czekaj(z.tekst);

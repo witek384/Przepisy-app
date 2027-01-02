@@ -73,11 +73,13 @@ public class MainActivity extends Activity {
     private WebView web;
     private boolean gotowe;
     private String zdjecie;
+    private Aktualizacje aktualizacje;
 
     @Override
     protected void onCreate(Bundle stan) {
         super.onCreate(stan);
         katalog().mkdirs();
+        aktualizacje = new Aktualizacje(this, w -> zdarzenie("aktualizacja", "wersja", w));
         web = new WebView(this);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setAllowFileAccess(false);
@@ -126,6 +128,32 @@ public class MainActivity extends Activity {
     protected void onRestart() {
         super.onRestart();
         zdarzenie("wznowiono");
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        aktualizacje.pokazana();
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        aktualizacje.schowana();
+    }
+
+    // aparat, wybór plików i logowanie: nie wolno wtedy podmienić aplikacji
+    @Override
+    public void startActivityForResult(Intent i, int kod, Bundle opcje) {
+        aktualizacje.czekaNaWynik(true);
+        super.startActivityForResult(i, kod, opcje);
+    }
+
+    @Override
+    public void startIntentSenderForResult(IntentSender s, int kod, Intent i, int maska, int wartosci, int dodatkowe,
+                                           Bundle opcje) throws IntentSender.SendIntentException {
+        aktualizacje.czekaNaWynik(true);
+        super.startIntentSenderForResult(s, kod, i, maska, wartosci, dodatkowe, opcje);
     }
 
     // ---- konto Google (tylko dostęp do plików utworzonych przez tę aplikację) ----
@@ -427,6 +455,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int kod, int wynik, Intent dane) {
         super.onActivityResult(kod, wynik, dane);
+        aktualizacje.czekaNaWynik(false);
         if (kod == ZGODA) {
             try {
                 oddajToken(Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(dane));
@@ -687,13 +716,27 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void zglosBlad() {
-            String wersja = "?";
+        public void wolne(boolean w) {
+            aktualizacje.wolne(w);
+        }
+
+        @JavascriptInterface
+        public void aktualizuj() {
+            runOnUiThread(() -> aktualizacje.instaluj());
+        }
+
+        @JavascriptInterface
+        public String wersja() {
             try {
-                wersja = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-            } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
+                return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            } catch (android.content.pm.PackageManager.NameNotFoundException e) {
+                return "?";
             }
-            String tresc = "Co się stało?\n\n\nCo robiłeś(-aś) przed błędem?\n\n\n---\nAplikacja: " + wersja
+        }
+
+        @JavascriptInterface
+        public void zglosBlad() {
+            String tresc = "Co się stało?\n\n\nCo robiłeś(-aś) przed błędem?\n\n\n---\nAplikacja: " + wersja()
                     + "\nTelefon: " + android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL
                     + "\nAndroid: " + android.os.Build.VERSION.RELEASE;
             Intent i = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:witek384@gmail.com?subject="
