@@ -124,6 +124,22 @@
     return m ? m[1] : '';
   }
 
+  // z opisu filmu wyrzucamy reklamy innych filmów i profili, spis czasów i hashtagi
+  function bezSmieci(opis) {
+    const linie = opis.replace(/\r/g, '').split('\n').map(l => {
+      if (/^\s*\(?\d{1,2}:\d{2}(:\d{2})?\b/.test(l) || /^\s*na skróty\s*:?\s*$/i.test(l) || /^\s*(#[^\s#]+\s*)+$/.test(l)) return null;
+      if (!/https?:\/\/|www\./i.test(l)) return l;
+      // link przy składniku („500 g maku https://…”) usuwamy, składnik zostaje
+      return /^\s*[-•*]?\s*\d/.test(l) ? l.replace(/\(?(https?:\/\/|www\.)\S+/gi, '').trimEnd() : null;
+    });
+    const zaproszenie = /zobacz|zapraszam|sprawdź|obserwuj|subskry|instagram|facebook|tiktok|film/i;
+    return linie.filter((l, i) => {
+      if (l === null) return false;
+      // nagłówek nad usuniętymi linkami („Zobaczcie też inne filmy:”)
+      return !(/:\s*$/.test(l) && zaproszenie.test(l) && linie[i + 1] === null);
+    }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
   // opis filmu siedzi w danych strony jako "shortDescription":"..."
   function zYoutube(doc, adres) {
     let opis = null;
@@ -134,7 +150,7 @@
     if (opis === null) throw new Error('Nie udało się odczytać opisu filmu. Skopiuj opis w YouTube i wklej go ręcznie.');
     const meta = doc.querySelector('meta[property="og:title"]');
     const nazwa = czysto((meta && meta.getAttribute('content')) || String(doc.title || '').replace(/ - YouTube$/, '')) || 'Przepis z YouTube';
-    const tekst = ['Źródło: ' + adres, '', opis.trim() || '(Film nie ma opisu. Możesz wkleić tu transkrypcję.)'].join('\n');
+    const tekst = ['Źródło: ' + adres, '', bezSmieci(opis) || '(Film nie ma opisu. Możesz wkleić tu transkrypcję.)'].join('\n');
     return { nazwa: nazwa.slice(0, 100), tekst: tekst.slice(0, 100000) };
   }
 

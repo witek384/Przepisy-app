@@ -48,3 +48,12 @@ require('node:test')('YouTube: różne linki, opis filmu, duplikaty', () => {
   assert.strictEqual(L.duplikat([w], { tekst: 'Źródło: https://www.youtube.com/watch?v=AbC_dEf-123' }), w);
   assert.strictEqual(L.duplikat([w], { tekst: 'Źródło: https://youtu.be/abc_def-123' }), undefined);
 });
+
+require('node:test')('YouTube: opis bez linków, spisu czasów i hashtagów', () => {
+  const assert = require('node:assert');
+  const L = require('../app/src/main/assets/logic.js');
+  const opis = 'Pyszny makowiec.\n\nZobaczcie też inne filmy:\n"Makownik" - https://youtu.be/-6H2g7mZM0w\n\nNA SKRÓTY:\n01:07 – składniki\n16:20 – i gotowe\n\nZapraszam na profil: https://instagram.com/x/\n\nSKŁADNIKI:\n500 g maku https://sklep.pl/mak\n2 jajka\n\n#menu #kuchnia';
+  const doc = { title: 'M - YouTube', querySelector: () => null, querySelectorAll: () => [{ textContent: '"shortDescription":' + JSON.stringify(opis) }] };
+  assert.strictEqual(L.zeStrony(doc, 'https://youtu.be/YfPIvWRXSg8').tekst,
+    'Źródło: https://youtu.be/YfPIvWRXSg8\n\nPyszny makowiec.\n\nSKŁADNIKI:\n500 g maku\n2 jajka');
+});
