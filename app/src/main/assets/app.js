@@ -16,7 +16,7 @@ const App = (() => {
       id: String(p.id), nazwa: String(p.nazwa || 'Przepis'), kategoria: String(p.kategoria || ''),
       tekst: String(p.tekst || ''), opis: String(p.opis || ''), hasla: String(p.hasla || ''),
       pliki: (p.pliki || []).filter(n => PLIK.test(n)), dodano: Number(p.dodano) || Date.now(), usunieto: Number(p.usunieto) || 0,
-      zmieniono: Number(p.zmieniono) || Number(p.dodano) || Date.now(), trwale: !!p.trwale
+      zmieniono: Number(p.zmieniono) || Number(p.dodano) || Date.now(), trwale: !!p.trwale, odradzany: !!p.odradzany
     };
   }
 
@@ -170,7 +170,7 @@ const App = (() => {
     const nazwa = (dane.nazwa || (dane.tekst || '').split('\n').find(l => l.trim()) || 'Nowy przepis').trim().slice(0, 80);
     const p = popraw({ ...dane, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), nazwa, dodano: Date.now() });
     const jest = Logika.duplikat(aktywne(), p);
-    if (jest && !confirm('Ten przepis chyba już masz: „' + jest.nazwa + '”.\n\nOK – dodaj drugi raz\nAnuluj – pokaż ten, który masz')) {
+    if (jest && !confirm('Ten przepis chyba już masz: „' + jest.nazwa + '”' + (jest.odradzany ? ' (oznaczony „Nie polecam”)' : '') + '.\n\nOK – dodaj drugi raz\nAnuluj – pokaż ten, który masz')) {
       if (p.pliki.length) Android.usunPliki(JSON.stringify(p.pliki));
       return idz('pokaz', jest.id);
     }
@@ -183,18 +183,20 @@ const App = (() => {
   // ---- ekrany ----
   function wyniki() {
     let lista = Logika.szukaj(aktywne(), fraza);
-    if (filtr !== null) lista = lista.filter(p => p.kategoria === filtr);
+    if (filtr === '!') lista = lista.filter(p => p.odradzany);
+    else if (filtr !== null) lista = lista.filter(p => p.kategoria === filtr && !p.odradzany);
+    else if (!fraza.trim()) lista = lista.filter(p => !p.odradzany);
     const ile = `Wszystkich przepisów: <b>${aktywne().length}</b>` + (fraza || filtr !== null ? ` · pokazanych: <b>${lista.length}</b>` : '');
     $('#wyniki').innerHTML = `<p class="maly">${ile}</p>` + (lista.map(p => `
       <div class="karta" data-a="pokaz" data-id="${h(p.id)}">
-        <h2>${h(p.nazwa)}</h2><span class="p">${ikona(p.kategoria)} ${h(p.kategoria || 'Bez kategorii')}</span>
+        <h2>${h(p.nazwa)}</h2><span class="p">${ikona(p.kategoria)} ${h(p.kategoria || 'Bez kategorii')}</span>${p.odradzany ? ' <span class="p">👎 Nie polecam</span>' : ''}
         <p class="skrot">${h((p.opis || p.tekst).slice(0, 200))}</p>
       </div>`).join('') || '<div class="karta">Nic tu jeszcze nie ma.</div>');
   }
 
   function chipy() {
     const c = (nazwa, wartosc) => `<button data-a="filtr" data-v="${h(JSON.stringify(wartosc))}" class="${filtr === wartosc ? 'w' : ''}">${nazwa}</button>`;
-    $('.k').innerHTML = c('Wszystkie', null) + Object.entries(Logika.KATEGORIE).map(([k, v]) => c(v[0] + ' ' + h(k), k)).join('') + c('Bez kategorii', '');
+    $('.k').innerHTML = c('Wszystkie', null) + Object.entries(Logika.KATEGORIE).map(([k, v]) => c(v[0] + ' ' + h(k), k)).join('') + c('Bez kategorii', '') + c('👎 Niepolecane', '!');
   }
 
   const EKRANY = {
@@ -230,6 +232,7 @@ const App = (() => {
       ekran.innerHTML = `<button data-a="lista">‹ Lista</button><h1>${h(p.nazwa)}</h1><span class="p">${ikona(p.kategoria)} ${h(p.kategoria || 'Bez kategorii')}</span>
         <div class="rzad"><button class="g" data-a="wyslij">Wyślij</button><button data-a="edycja">Edytuj</button><button class="u" data-a="usun">Usuń</button></div>
         <div class="rzad"><button class="${gotowanie ? 'g' : ''}" data-a="gotowanie">👨‍🍳 ${gotowanie ? 'Zakończ gotowanie' : 'Tryb gotowania'}</button></div>
+        <div class="rzad"><button class="${p.odradzany ? 'u' : ''}" data-a="odradz">${p.odradzany ? '👎 Niepolecany – cofnij' : '👎 Nie polecam'}</button></div>
         ${gotowanie ? '<p class="maly">Ekran nie będzie gasł, a tekst jest większy.</p>' : ''}
         ${p.pliki.map(n => `<img src="pliki/${h(n)}" alt="Oryginał">`).join('')}
         ${p.pliki.length && Android.konto() ? '<div class="rzad"><button data-a="ocr">🔍 Odczytaj dokładniej (Google)</button></div>' : ''}
@@ -274,6 +277,12 @@ const App = (() => {
     filtr: el => { filtr = JSON.parse(el.dataset.v); chipy(); wyniki(); },
     aparat: () => Android.aparat(), pliki: () => Android.wybierzPliki(),
     eksport: () => { zapisz(); Android.eksport(); }, import: () => Android.importKopii(),
+    odradz() {
+      const p = znajdz(widok.id);
+      p.odradzany = !p.odradzany;
+      zapisz(p);
+      rysuj();
+    },
     gotowanie() { gotowanie = gotowanie ? '' : widok.id; rysuj(); },
     ocr() {
       if (trwa || czekaNaToken) return alert('Trwa synchronizacja. Spróbuj za chwilę.');
