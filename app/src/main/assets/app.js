@@ -222,14 +222,16 @@ const App = (() => {
       $('#q').oninput = e => { fraza = e.target.value; wyniki(); };
     },
     pokaz(p) {
+      const tresc = p.tekst ? (p.pliki.length ? `<details${gotowanie ? ' open' : ''}><summary>Odczytany tekst (może mieć błędy)</summary><div class="tresc">${h(p.tekst)}</div></details>` : `<div class="karta tresc">${h(p.tekst)}</div>`) : '';
       ekran.innerHTML = `<button data-a="lista">‹ Lista</button><h1>${h(p.nazwa)}</h1><span class="p">${ikona(p.kategoria)} ${h(p.kategoria || 'Bez kategorii')}</span>
         <div class="rzad"><button class="g" data-a="wyslij">Wyślij</button><button data-a="edycja">Edytuj</button><button class="u" data-a="usun">Usuń</button></div>
         <div class="rzad"><button class="${gotowanie ? 'g' : ''}" data-a="gotowanie">👨‍🍳 ${gotowanie ? 'Zakończ gotowanie' : 'Tryb gotowania'}</button></div>
         ${gotowanie ? '<p class="maly">Ekran nie będzie gasł, a tekst jest większy.</p>' : ''}
         ${p.pliki.map(n => `<img src="pliki/${h(n)}" alt="Oryginał">`).join('')}
         ${p.pliki.length && Android.konto() ? '<div class="rzad"><button data-a="ocr">🔍 Odczytaj dokładniej (Google)</button></div>' : ''}
+        ${p.pliki.length ? '' : tresc}
         ${p.opis ? `<h2>Opis wykonania</h2><div class="karta tresc">${h(p.opis)}</div>` : ''}
-        ${p.tekst ? (p.pliki.length ? `<details${gotowanie ? ' open' : ''}><summary>Odczytany tekst (może mieć błędy)</summary><div class="tresc">${h(p.tekst)}</div></details>` : `<div class="karta tresc">${h(p.tekst)}</div>`) : ''}`;
+        ${p.pliki.length ? tresc : ''}`;
     },
     edycja(p) {
       const opcje = [''].concat(Object.keys(Logika.KATEGORIE)).map(k => `<option value="${h(k)}"${k === p.kategoria ? ' selected' : ''}>${h(k || 'Bez kategorii')}</option>`).join('');
@@ -238,8 +240,9 @@ const App = (() => {
         <label>Nazwa<input id="e-nazwa" value="${h(p.nazwa)}"></label>
         <label>Kategoria<select id="e-kategoria">${opcje}</select></label>
         ${p.pliki.length > 1 ? `<label>Kolejność stron<input id="e-strony" value="${strony}"></label>` : ''}
-        <label>Opis wykonania<textarea id="e-opis" rows="8">\n${h(p.opis)}</textarea></label>
+        ${p.pliki.length ? `<label>Opis wykonania<textarea id="e-opis" rows="8">\n${h(p.opis)}</textarea></label>` : ''}
         <label>Treść przepisu${p.pliki.length ? ' (odczyt ze zdjęcia)' : ''}<textarea id="e-tekst" rows="14">\n${h(p.tekst)}</textarea></label>
+        ${p.pliki.length ? '' : `<label>Opis wykonania<textarea id="e-opis" rows="8">\n${h(p.opis)}</textarea></label>`}
         <label>Hasła do wyszukiwania<input id="e-hasla" value="${h(p.hasla)}"></label>
         <div class="rzad"><button class="g" data-a="zapisz">Zapisz</button></div>`;
     },
